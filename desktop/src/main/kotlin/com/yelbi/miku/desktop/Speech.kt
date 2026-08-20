@@ -3,6 +3,7 @@ package com.yelbi.miku.desktop
 import java.awt.Canvas
 import java.awt.Font
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 /** The look of the speech bubble, shared by the layout maths and the drawing code. */
 object BubbleStyle {
@@ -91,9 +92,9 @@ data class VoiceSettings(
 class Voice(private val settings: VoiceSettings = VoiceSettings.load()) {
 
     private val espeak: String? = which("espeak-ng") ?: which("espeak")
-    private val player: List<String>? = findPlayer()
+    private val player: String? = which("pw-play") ?: which("paplay") ?: which("aplay")
 
-    private var speaking: List<Process> = emptyList()
+    private var speaking: Process? = null
 
     /** Non-null when the last attempt to speak failed, with a reason worth showing. */
     @Volatile
@@ -113,9 +114,9 @@ class Voice(private val settings: VoiceSettings = VoiceSettings.load()) {
         stop()
         lastError = null
         try {
-            speaking = when {
+            when {
                 settings.usesPiper && player != null -> speakWithPiper(text)
-                espeak != null -> listOf(speakWithEspeak(text))
+                espeak != null -> speaking = speakWithEspeak(text)
                 else -> return
             }
         } catch (e: Exception) {
@@ -124,34 +125,54 @@ class Voice(private val settings: VoiceSettings = VoiceSettings.load()) {
     }
 
     fun stop() {
-        speaking.forEach { runCatching { it.destroy() } }
-        speaking = emptyList()
+        speaking?.let { runCatching { it.destroy() } }
+        speaking = null
     }
 
-    /** piper writes raw audio on stdout, which goes straight into the system's player. */
-    private fun speakWithPiper(text: String): List<Process> {
+    /**
+     * Synthesises to a WAV and plays the file.
+     *
+     * Piping piper's raw output into a player looks tidier but means passing the sample format
+     * on the command line, and every player spells those flags differently — one wrong flag and
+     * the player exits before making a sound. A WAV carries its own header, so there is nothing
+     * left to get wrong.
+     */
+    private fun speakWithPiper(text: String) {
+        // The file name becomes the stream name, which is how AudioActivity tells her own voice
+        // apart from "something else is playing"
+        val wav = File.createTempFile("miku-voice", ".wav")
+
         val synth = ProcessBuilder(
             settings.piper!!.absolutePath,
             "--model", settings.model!!.absolutePath,
             "--length_scale", settings.speed.toString(),
-            "--output_raw",
-        )
-            // piper logs a line per utterance; nobody reads that pipe, and a full one would
-            // wedge the process mid-sentence
-            .redirectError(ProcessBuilder.Redirect.DISCARD)
+            "--output_file", wav.absolutePath,
+        ).redirectErrorStream(true).start()
 
-        val play = ProcessBuilder(player!!).redirectError(ProcessBuilder.Redirect.DISCARD)
+        synth.outputStream.use { it.write((text + "\n").toByteArray()) }
+        val synthLog = synth.inputStream.bufferedReader().readText()
 
-        val processes = ProcessBuilder.startPipeline(listOf(synth, play))
-        processes.first().outputStream.use { it.write((text + "\n").toByteArray()) }
+        if (!synth.waitFor(30, TimeUnit.SECONDS) || synth.exitValue() != 0) {
+            synth.destroyForcibly()
+            wav.delete()
+            lastError = "piper falló: " + synthLog.trim().takeLast(120).ifBlank { "sin detalle" }
+            return
+        }
 
-        // A player that dies immediately means there is no audio sink to speak into
+        val play = ProcessBuilder(player!!, wav.absolutePath).redirectErrorStream(true).start()
+        speaking = play
+
+        // Read the output rather than discarding it: the last time this broke, the reason was a
+        // single line on stderr that nobody was listening to
         Thread {
-            val exit = processes.last().waitFor()
-            if (exit != 0) lastError = "El reproductor de audio falló (código $exit)"
+            val log = play.inputStream.bufferedReader().readText()
+            val exit = runCatching { play.waitFor() }.getOrDefault(-1)
+            if (exit > 0) {
+                lastError = "El reproductor falló: " +
+                    log.trim().takeLast(120).ifBlank { "código $exit" }
+            }
+            wav.delete()
         }.apply { isDaemon = true }.start()
-
-        return processes
     }
 
     private fun speakWithEspeak(text: String): Process =
@@ -161,27 +182,6 @@ class Voice(private val settings: VoiceSettings = VoiceSettings.load()) {
             .start()
 
     private companion object {
-        /** Piper's raw output is 22050 Hz signed 16-bit mono; every player needs telling. */
-        fun findPlayer(): List<String>? = when {
-            // The stream is named so the audio-activity check can tell her own voice apart
-            which("pw-play") != null ->
-                listOf(
-                    "pw-play", "--format=s16", "--rate=22050", "--channels=1",
-                    "--media-role=Notification", "--media-title=miku-voice", "-",
-                )
-
-            which("paplay") != null ->
-                listOf(
-                    "paplay", "--raw", "--format=s16le", "--rate=22050", "--channels=1",
-                    "--stream-name=miku-voice",
-                )
-
-            which("aplay") != null ->
-                listOf("aplay", "-q", "-r", "22050", "-f", "S16_LE", "-c", "1", "-t", "raw")
-
-            else -> null
-        }
-
         fun which(binary: String): String? =
             System.getenv("PATH")
                 ?.split(':')

@@ -5,12 +5,20 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.TimeUnit
 
+/** What came of listening: either words, or why there were none. */
+sealed interface Heard {
+    data class Words(val text: String) : Heard
+    data class Nothing(val reason: String) : Heard
+}
+
 /**
  * Listens to the microphone and returns what was said.
  *
  * The work happens in `listen.py`, running under its own virtualenv: recording and Whisper both
- * want Python, and shelling out keeps that dependency at arm's length. If the virtualenv is
- * missing, [available] is false and the app simply offers no microphone.
+ * want Python, and shelling out keeps that dependency at arm's length.
+ *
+ * Failures come back with the script's own explanation attached. Swallowing them and returning
+ * "no te oí" was actively misleading — a missing audio server and a quiet room looked identical.
  */
 class Ears(
     private val python: File = File(System.getProperty("user.home"), ".local/opt/miku-stt/bin/python"),
@@ -26,30 +34,41 @@ class Ears(
         target
     }
 
-    /**
-     * Records one spoken turn and transcribes it. Returns null when nothing was heard, the
-     * microphone is unavailable, or transcription produced nothing.
-     */
-    suspend fun listen(): String? = withContext(Dispatchers.IO) {
-        if (!available) return@withContext null
+    /** Records one spoken turn and transcribes it. */
+    suspend fun listen(): Heard = withContext(Dispatchers.IO) {
+        if (!available) {
+            return@withContext Heard.Nothing("Falta el entorno de voz en ${python.parentFile?.parent}")
+        }
 
         try {
-            val process = ProcessBuilder(python.absolutePath, script.absolutePath)
-                // The script narrates progress on stderr and Whisper adds its own; that pipe
-                // is never read, so it has to go somewhere that cannot fill up
-                .redirectError(ProcessBuilder.Redirect.DISCARD)
-                .start()
+            val process = ProcessBuilder(python.absolutePath, script.absolutePath).start()
 
-            val heard = process.inputStream.bufferedReader().readText().trim()
+            // Drain both pipes before waiting, or a chatty script fills one and hangs
+            val transcript = process.inputStream.bufferedReader().readText().trim()
+            val log = process.errorStream.bufferedReader().readText().trim()
+
             if (!process.waitFor(MAX_WAIT_SECONDS, TimeUnit.SECONDS)) {
                 process.destroyForcibly()
-                return@withContext null
+                return@withContext Heard.Nothing("El micrófono tardó demasiado")
             }
-            heard.ifBlank { null }
+
+            when {
+                transcript.isNotBlank() -> Heard.Words(transcript)
+                process.exitValue() != 0 -> Heard.Nothing(summarise(log) ?: "El micrófono falló")
+                else -> Heard.Nothing(summarise(log) ?: "No se oyó nada")
+            }
         } catch (e: Exception) {
-            null
+            Heard.Nothing(e.message ?: "No se pudo abrir el micrófono")
         }
     }
+
+    /** The script's last line of stderr is the useful one; the rest is library noise. */
+    private fun summarise(log: String): String? =
+        log.lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .lastOrNull()
+            ?.takeLast(140)
 
     private companion object {
         /** Long enough for the recording, the silence timeout and a cold model load. */

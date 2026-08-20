@@ -118,13 +118,17 @@ fun main() = application {
         busy = true
         status = "Escuchando..."
         scope.launch {
-            val heard = ears.listen()
-            busy = false
-            if (heard.isNullOrBlank()) {
-                status = "No te oí bien"
-            } else {
-                status = "Oí: \"$heard\""
-                talk(heard, emptyList())
+            when (val heard = ears.listen()) {
+                is Heard.Words -> {
+                    busy = false
+                    status = "Oí: \"${heard.text}\""
+                    talk(heard.text, emptyList())
+                }
+
+                is Heard.Nothing -> {
+                    busy = false
+                    status = heard.reason
+                }
             }
         }
     }
