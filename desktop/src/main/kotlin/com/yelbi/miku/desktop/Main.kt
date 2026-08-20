@@ -1,8 +1,14 @@
 package com.yelbi.miku.desktop
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -13,10 +19,16 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.material.Text
 import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.ApplicationScope
+import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import com.yelbi.miku.core.AvatarEngine
@@ -43,6 +55,11 @@ fun main() = application {
     val tileWidth = (Sprite.CELL_WIDTH * scale).toInt()
     val tileHeight = (Sprite.CELL_HEIGHT * scale).toInt()
     val windowState = rememberWindowState(size = DpSize(tileWidth.dp, tileHeight.dp))
+    val voice = remember { Voice() }
+
+    // What she is saying, mirrored into Compose state so the bubble can react to it
+    var speech by remember { mutableStateOf<String?>(null) }
+    var speechAnchor by remember { mutableStateOf(Point(0f, 0f)) }
 
     Window(
         onCloseRequest = ::exitApplication,
@@ -59,6 +76,9 @@ fun main() = application {
         // The AWT popup has to hang off a real component, so it is built once the window exists.
         val menu = remember {
             PopupMenu().apply {
+                add(MenuItem("Que diga algo").apply {
+                    addActionListener { engine.say(SMALL_TALK.random()) }
+                })
                 add(MenuItem("Seguir el cursor").apply { addActionListener { engine.followPointer() } })
                 addSeparator()
                 add(MenuItem("Salir").apply { addActionListener { exitProcess(0) } })
@@ -74,6 +94,13 @@ fun main() = application {
 
                 val avatar = engine.avatar
                 frame = avatar.frame
+
+                val line = engine.speech
+                if (line != speech) {
+                    speech = line
+                    if (line != null) voice.say(line) else voice.stop()
+                }
+                speechAnchor = avatar.position
 
                 // Place the window so the sprite's anchor lands on the avatar's position
                 window.setLocation(
@@ -123,6 +150,58 @@ fun main() = application {
                 filterQuality = FilterQuality.None,
                 modifier = Modifier.fillMaxSize(),
             )
+        }
+    }
+
+    // The bubble is its own window so the avatar's window can stay tight around the sprite;
+    // a window big enough for text would swallow clicks meant for whatever is behind her.
+    speech?.let { line ->
+        SpeechBubble(line, speechAnchor, spriteHeight = tileHeight)
+    }
+}
+
+/** A small always-on-top window holding one spoken line, floating above her head. */
+@Composable
+private fun ApplicationScope.SpeechBubble(text: String, anchor: Point, spriteHeight: Int) {
+    val lines = remember(text) { BubbleStyle.wrap(text) }
+    val (width, height) = remember(lines) { BubbleStyle.sizeFor(lines) }
+
+    val x = (anchor.x - width / 2f).toInt()
+    val y = (anchor.y - spriteHeight - height - 8).toInt()
+
+    Window(
+        onCloseRequest = {},
+        state = rememberWindowState(
+            size = DpSize(width.dp, height.dp),
+            position = WindowPosition(x.dp, y.dp),
+        ),
+        title = "Miku dice",
+        undecorated = true,
+        transparent = true,
+        resizable = false,
+        alwaysOnTop = true,
+        focusable = false,
+    ) {
+        // Follow her while she talks, so the bubble does not drift away from her head
+        LaunchedEffect(anchor) { window.setLocation(x, y) }
+
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color(0xF2101018), RoundedCornerShape(10.dp))
+                .border(2.dp, Color(0xFF39C5BB), RoundedCornerShape(10.dp))
+                .padding(horizontal = BubbleStyle.PADDING.dp, vertical = (BubbleStyle.PADDING / 2).dp),
+        ) {
+            Column {
+                lines.forEach {
+                    Text(
+                        text = it,
+                        color = Color(0xFFEFEFEF),
+                        fontSize = BubbleStyle.FONT_SIZE.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+            }
         }
     }
 }

@@ -34,4 +34,6 @@ class DesktopEnvironment : Environment {
 
     /** The art is 32x36 pixel art, so it is blown up by a whole number to stay crisp. */
     override val spriteScale: Float = 4f
+
+    override val smallTalk: List<String> = SMALL_TALK
 }

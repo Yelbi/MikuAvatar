@@ -13,6 +13,7 @@ class AvatarEngineTest {
         override val screen: Bounds,
         override var pointer: Point? = null,
         override val spriteScale: Float = 4f,
+        override val smallTalk: List<String> = emptyList(),
     ) : Environment
 
     private fun engine(seed: Int = 1) = AvatarEngine(
@@ -130,6 +131,65 @@ class AvatarEngineTest {
         engine.endDrag(Point(12f, -4f))
         assertTrue(!engine.avatar.held)
         assertTrue(engine.avatar.behavior is Falling, "a thrown avatar should be falling")
+    }
+
+    @Test
+    fun `saying a line moves her mouth and reports the text`() {
+        val environment = FixedEnvironment(screen)
+        val engine = AvatarEngine(environment, Point(960f, screen.bottom.toFloat()), Random(5))
+
+        engine.say("Hola, soy Miku")
+        assertEquals("Hola, soy Miku", engine.speech)
+
+        val mouths = (0 until 20).map {
+            engine.tick()
+            engine.avatar.frame.sprite
+        }.toSet()
+        assertEquals(setOf(Sprite.SING_0, Sprite.SING_1), mouths, "her mouth should be moving")
+    }
+
+    @Test
+    fun `she stops talking once the line has been read`() {
+        val environment = FixedEnvironment(screen)
+        val engine = AvatarEngine(environment, Point(960f, screen.bottom.toFloat()), Random(6))
+
+        val line = "Una frase corta"
+        engine.say(line)
+        repeat(Speaking.ticksToRead(line) + 2) { engine.tick() }
+
+        assertEquals(null, engine.speech, "should have gone quiet")
+    }
+
+    @Test
+    fun `blank lines and held avatars are not made to talk`() {
+        val environment = FixedEnvironment(screen)
+        val engine = AvatarEngine(environment, Point(960f, screen.bottom.toFloat()), Random(7))
+
+        engine.say("   ")
+        assertEquals(null, engine.speech, "whitespace is not a line")
+
+        engine.startDrag()
+        engine.say("No deberia hablar")
+        assertEquals(null, engine.speech, "should not talk while held")
+    }
+
+    @Test
+    fun `she only chatters when the platform gives her something to say`() {
+        val quiet = AvatarEngine(FixedEnvironment(screen), Point(960f, 0f), Random(8))
+        repeat(5_000) { quiet.tick() }
+        assertEquals(null, quiet.speech, "with no phrases she should stay silent")
+
+        val chatty = AvatarEngine(
+            FixedEnvironment(screen, smallTalk = listOf("Hola")),
+            Point(960f, 0f),
+            Random(8),
+        )
+        var spoke = false
+        repeat(5_000) {
+            chatty.tick()
+            if (chatty.speech != null) spoke = true
+        }
+        assertTrue(spoke, "with phrases available she should eventually say one")
     }
 
     @Test

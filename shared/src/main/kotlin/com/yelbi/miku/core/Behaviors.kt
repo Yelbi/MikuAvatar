@@ -96,7 +96,7 @@ class Landing : Behavior() {
     )
 
     override fun step(avatar: Avatar, environment: Environment, random: Random): Behavior? =
-        if (animation.isFinished(age)) pickIdle(random) else null
+        if (animation.isFinished(age)) pickIdle(random, environment) else null
 }
 
 // ---------------------------------------------------------------------------
@@ -108,7 +108,7 @@ class Standing(private val duration: Int) : Behavior() {
     override val animation = idlePose
 
     override fun step(avatar: Avatar, environment: Environment, random: Random): Behavior? =
-        if (age >= duration) pickIdle(random) else null
+        if (age >= duration) pickIdle(random, environment) else null
 
     companion object {
         fun random(random: Random) = Standing(random.nextInt(25, 100))
@@ -127,7 +127,7 @@ class Sitting(private val duration: Int) : Behavior() {
     )
 
     override fun step(avatar: Avatar, environment: Environment, random: Random): Behavior? =
-        if (age >= duration) pickIdle(random) else null
+        if (age >= duration) pickIdle(random, environment) else null
 
     companion object {
         fun random(random: Random) = Sitting(random.nextInt(150, 400))
@@ -141,7 +141,7 @@ class Cheering(private val duration: Int) : Behavior() {
     )
 
     override fun step(avatar: Avatar, environment: Environment, random: Random): Behavior? =
-        if (age >= duration) pickIdle(random) else null
+        if (age >= duration) pickIdle(random, environment) else null
 
     companion object {
         fun random(random: Random) = Cheering(random.nextInt(60, 140))
@@ -172,7 +172,7 @@ class Walking(private val speed: Float, private val duration: Int) : Behavior() 
         }
         avatar.position = Point(x, avatar.position.y)
 
-        return if (age >= duration) pickIdle(random) else null
+        return if (age >= duration) pickIdle(random, environment) else null
     }
 
     companion object {
@@ -220,6 +220,33 @@ class ChasePointer : Behavior() {
 }
 
 // ---------------------------------------------------------------------------
+// Talking
+// ---------------------------------------------------------------------------
+
+/**
+ * Saying a line out loud: her mouth alternates between the two open-mouth frames for as long
+ * as the line takes to read, and [text] is what the platform draws in the speech bubble.
+ */
+class Speaking(val text: String) : Behavior() {
+    override val animation = Animation(
+        frames(Sprite.SING_0, Sprite.SING_1, hold = 5),
+    )
+
+    private val duration: Int = ticksToRead(text)
+
+    override fun step(avatar: Avatar, environment: Environment, random: Random): Behavior? =
+        if (age >= duration) pickIdle(random, environment) else null
+
+    companion object {
+        /** Roughly how long a line stays up: a reading pace, with a floor for very short lines. */
+        fun ticksToRead(text: String): Int = (text.length * TICKS_PER_CHARACTER).coerceIn(45, 400)
+
+        /** At 40 ms a tick, three ticks per character is about 120 ms each. */
+        private const val TICKS_PER_CHARACTER = 3
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Choosing what to do next
 // ---------------------------------------------------------------------------
 
@@ -227,14 +254,21 @@ class ChasePointer : Behavior() {
  * Picks the next idle behaviour, weighted the way Shimeji's Frequency attribute works: a
  * higher weight is drawn more often, and the weights need not add up to anything in particular.
  */
-internal fun pickIdle(random: Random): Behavior {
-    val choices = listOf<Pair<Int, (Random) -> Behavior>>(
+internal fun pickIdle(random: Random, environment: Environment): Behavior {
+    val choices = mutableListOf<Pair<Int, (Random) -> Behavior>>(
         32 to { r -> Walking.randomWalk(r) },
         14 to { r -> Walking.randomRun(r) },
         18 to { r -> Standing.random(r) },
         26 to { r -> Sitting.random(r) },
         10 to { r -> Cheering.random(r) },
     )
+
+    // Only offer small talk when the platform supplied something for her to say
+    val lines = environment.smallTalk
+    if (lines.isNotEmpty()) {
+        choices += 8 to { r: Random -> Speaking(lines[r.nextInt(lines.size)]) }
+    }
+
     val total = choices.sumOf { it.first }
     var roll = random.nextInt(total)
     for ((weight, make) in choices) {

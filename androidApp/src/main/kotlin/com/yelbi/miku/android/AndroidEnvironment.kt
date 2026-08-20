@@ -15,4 +15,18 @@ class AndroidEnvironment(
     override val spriteScale: Float,
 ) : Environment {
     override var pointer: Point? = null
+
+    override val smallTalk: List<String> = SMALL_TALK
 }
+
+/** The lines she comes out with on her own. */
+val SMALL_TALK = listOf(
+    "¡Hola!",
+    "¿Qué estás haciendo?",
+    "Hoy me apetece cantar.",
+    "No mires tanto el móvil, ¿vale?",
+    "¿Me estabas mirando?",
+    "Miku, Miku, ¡oo-ee-oo!",
+    "Esta pantalla es muy cómoda.",
+    "¿Nos tomamos un descanso?",
+)

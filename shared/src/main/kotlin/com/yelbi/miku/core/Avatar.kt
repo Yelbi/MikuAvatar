@@ -18,6 +18,13 @@ interface Environment {
      */
     val spriteScale: Float
         get() = 1f
+
+    /**
+     * Things she may say unprompted while idling. The list lives in the platform layer so the
+     * engine stays free of wording and language; an empty list turns spontaneous chatter off.
+     */
+    val smallTalk: List<String>
+        get() = emptyList()
 }
 
 /**
@@ -137,4 +144,20 @@ class AvatarEngine(
     fun followPointer() {
         if (!avatar.held) avatar.switchTo(ChasePointer())
     }
+
+    /**
+     * Makes her say something: her mouth moves for as long as the line takes to read, and
+     * [speech] carries the text so the platform can draw it in a bubble.
+     *
+     * Ignored while she is being held, since her mouth animation would be replaced anyway.
+     */
+    fun say(text: String) {
+        val line = text.trim()
+        if (line.isEmpty() || avatar.held) return
+        avatar.switchTo(Speaking(line))
+    }
+
+    /** What she is saying this instant, or null when she is quiet. */
+    val speech: String?
+        get() = (avatar.behavior as? Speaking)?.text
 }

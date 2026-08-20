@@ -10,14 +10,18 @@ import android.content.Intent
 import android.graphics.PixelFormat
 import android.os.Build
 import android.os.IBinder
+import android.speech.tts.TextToSpeech
+import android.view.View
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.WindowInsets
 import android.view.WindowManager
 import com.yelbi.miku.core.AvatarEngine
 import com.yelbi.miku.core.Bounds
 import com.yelbi.miku.core.Physics
 import com.yelbi.miku.core.Point
 import com.yelbi.miku.core.Sprite
+import java.util.Locale
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
@@ -44,6 +48,14 @@ class OverlayService : Service() {
     private lateinit var layout: WindowManager.LayoutParams
     private lateinit var sprites: SpriteCache
 
+    private var bubble: SpeechBubbleView? = null
+    private var bubbleLayout: WindowManager.LayoutParams? = null
+    private var lastSpeech: String? = null
+
+    /** Reads her lines aloud. Null until the engine reports itself ready, and after shutdown. */
+    private var voice: TextToSpeech? = null
+    private var voiceReady = false
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     /** How much bigger than the 128px sprite grid the avatar is drawn. */
@@ -62,7 +74,7 @@ class OverlayService : Service() {
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         sprites = SpriteCache.load(this)
         // Pixel art must be scaled by a whole number, so the density is rounded rather than used raw
-        scale = max(2f, (resources.displayMetrics.density * 1.5f).roundToInt().toFloat())
+        scale = max(2f, (resources.displayMetrics.density * SPRITE_ZOOM).roundToInt().toFloat())
 
         val area = screenBounds()
         environment = AndroidEnvironment(area, scale)
@@ -82,7 +94,61 @@ class OverlayService : Service() {
         }
 
         windowManager.addView(view, layout)
+        startVoice()
         startTicking()
+    }
+
+    /** Brings up Android's own text-to-speech. If it fails, she still speaks in the bubble. */
+    private fun startVoice() {
+        voice = TextToSpeech(this) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                voice?.language = Locale("es", "ES")
+                voiceReady = true
+            }
+        }
+    }
+
+    /** Shows, moves or hides the speech bubble to match what the engine says she is saying. */
+    private fun updateBubble(line: String?, anchorX: Float, anchorY: Float) {
+        if (line == null) {
+            bubble?.let { windowManager.removeView(it) }
+            bubble = null
+            bubbleLayout = null
+            return
+        }
+
+        val existing = bubble
+        val view = existing ?: SpeechBubbleView(this).also { fresh ->
+            val params = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                overlayWindowType(),
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT,
+            ).apply { gravity = Gravity.TOP or Gravity.START }
+            bubbleLayout = params
+            bubble = fresh
+            windowManager.addView(fresh, params)
+        }
+        if (view.text != line) view.text = line
+
+        val params = bubbleLayout ?: return
+        // Measure so the bubble can be centred on her before it is laid out
+        view.measure(
+            View.MeasureSpec.makeMeasureSpec(environment.screen.width, View.MeasureSpec.AT_MOST),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+        )
+        val bubbleWidth = view.measuredWidth
+        val bubbleHeight = view.measuredHeight
+
+        val spriteHeight = Sprite.CELL_HEIGHT * scale
+        params.x = (anchorX - bubbleWidth / 2f).toInt()
+            .coerceIn(environment.screen.left, (environment.screen.right - bubbleWidth).coerceAtLeast(environment.screen.left))
+        params.y = (anchorY - spriteHeight - bubbleHeight - 8f).toInt()
+            .coerceAtLeast(environment.screen.top)
+        windowManager.updateViewLayout(view, params)
     }
 
     private fun startTicking() = scope.launch {
@@ -96,6 +162,15 @@ class OverlayService : Service() {
             layout.x = (avatar.position.x - Sprite.ANCHOR_X * scale).toInt()
             layout.y = (avatar.position.y - Sprite.ANCHOR_Y * scale).toInt()
             windowManager.updateViewLayout(view, layout)
+
+            val line = engine.speech
+            if (line != lastSpeech) {
+                lastSpeech = line
+                if (line != null && voiceReady) {
+                    voice?.speak(line, TextToSpeech.QUEUE_FLUSH, null, "miku")
+                }
+            }
+            updateBubble(line, avatar.position.x, avatar.position.y)
 
             delay(Physics.TICK_MS)
         }
@@ -125,8 +200,29 @@ class OverlayService : Service() {
         }
     }
 
-    /** The full display, minus nothing: she is allowed to walk over the system bars. */
+    /**
+     * The part of the display she may walk in.
+     *
+     * The status bar and the navigation bar sit at a higher window layer than an application
+     * overlay, so anything drawn under them is simply hidden. Subtracting their insets keeps
+     * her standing on top of the navigation bar instead of disappearing behind it.
+     */
     private fun screenBounds(): Bounds {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val metrics = windowManager.currentWindowMetrics
+            val frame = metrics.bounds
+            val insets = metrics.windowInsets.getInsetsIgnoringVisibility(
+                WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout(),
+            )
+            return Bounds(
+                left = frame.left + insets.left,
+                top = frame.top + insets.top,
+                right = frame.right - insets.right,
+                bottom = frame.bottom - insets.bottom,
+            )
+        }
+
+        @Suppress("DEPRECATION")
         val metrics = resources.displayMetrics
         return Bounds(0, 0, metrics.widthPixels, metrics.heightPixels)
     }
@@ -171,6 +267,11 @@ class OverlayService : Service() {
 
     override fun onDestroy() {
         scope.cancel()
+        voice?.stop()
+        voice?.shutdown()
+        voice = null
+        bubble?.let { runCatching { windowManager.removeView(it) } }
+        bubble = null
         if (::view.isInitialized) {
             runCatching { windowManager.removeView(view) }
         }
@@ -180,6 +281,9 @@ class OverlayService : Service() {
     companion object {
         private const val CHANNEL_ID = "miku-avatar"
         private const val NOTIFICATION_ID = 1
+
+        /** How much bigger than the display density the pixel art is drawn. */
+        private const val SPRITE_ZOOM = 1.8f
 
         fun start(context: Context) {
             context.startForegroundService(Intent(context, OverlayService::class.java))
