@@ -2,7 +2,7 @@ package com.yelbi.miku.desktop
 
 import java.awt.Canvas
 import java.awt.Font
-import java.io.IOException
+import java.io.File
 
 /** The look of the speech bubble, shared by the layout maths and the drawing code. */
 object BubbleStyle {
@@ -42,40 +42,147 @@ object BubbleStyle {
     }
 }
 
-/**
- * Speaks lines aloud through espeak-ng, if it is installed.
- *
- * Speech is best-effort: a machine without espeak-ng still shows the bubble, just silently.
- */
-class Voice {
-    private val command: String? = which("espeak-ng") ?: which("espeak")
+/** Where the voice comes from and how it is tuned. */
+data class VoiceSettings(
+    /** The piper binary, when it is installed. */
+    val piper: File?,
+    /** The .onnx voice model piper should speak with. */
+    val model: File?,
+    /** Piper's length scale: below 1 speaks faster, above 1 slower. */
+    val speed: Double = 1.0,
+) {
+    val usesPiper: Boolean get() = piper != null && model != null
 
-    private var speaking: Process? = null
+    companion object {
+        private const val DEFAULT_MODEL = "es_ES-sharvard-medium.onnx"
+
+        /** Reads the same config file the API key lives in, so everything is in one place. */
+        fun load(home: String = System.getProperty("user.home")): VoiceSettings {
+            val properties = java.util.Properties().apply {
+                val file = File(home, ".config/miku-avatar/config.properties")
+                if (file.isFile) file.inputStream().use { load(it) }
+            }
+
+            val piper = properties.getProperty("voice.piper")?.let(::File)
+                ?: File(home, ".local/opt/piper/piper")
+            val model = properties.getProperty("voice.model")?.let(::File)
+                ?: File(home, ".local/share/miku-voices/$DEFAULT_MODEL")
+            val speed = properties.getProperty("voice.speed")?.toDoubleOrNull() ?: 1.0
+
+            return VoiceSettings(
+                piper = piper.takeIf { it.canExecute() },
+                model = model.takeIf { it.isFile },
+                speed = speed,
+            )
+        }
+    }
+}
+
+/**
+ * Speaks her lines aloud.
+ *
+ * Piper is used when it is installed: it is a neural voice and sounds like a person rather than
+ * a 1980s synthesiser. espeak-ng is the fallback so she is never completely mute, and if
+ * neither is there she simply shows the bubble.
+ *
+ * Audio failures are recorded in [lastError] rather than thrown, because a silent avatar should
+ * not take the app down — but the user does need to be told why she went quiet.
+ */
+class Voice(private val settings: VoiceSettings = VoiceSettings.load()) {
+
+    private val espeak: String? = which("espeak-ng") ?: which("espeak")
+    private val player: List<String>? = findPlayer()
+
+    private var speaking: List<Process> = emptyList()
+
+    /** Non-null when the last attempt to speak failed, with a reason worth showing. */
+    @Volatile
+    var lastError: String? = null
+        private set
+
+    /** A short description of how she is speaking, for the settings display. */
+    val description: String = when {
+        settings.usesPiper && player != null -> "piper (${settings.model?.nameWithoutExtension})"
+        espeak != null -> "espeak-ng (robótica)"
+        else -> "sin voz"
+    }
+
+    val available: Boolean get() = (settings.usesPiper && player != null) || espeak != null
 
     fun say(text: String) {
-        val binary = command ?: return
-        // Only one line at a time; a new one cuts the previous one short
-        speaking?.destroy()
-        speaking = try {
-            ProcessBuilder(binary, "-v", "es", "-s", "165", "-p", "70", text)
-                .redirectErrorStream(true)
-                .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                .start()
-        } catch (e: IOException) {
-            null
+        stop()
+        lastError = null
+        try {
+            speaking = when {
+                settings.usesPiper && player != null -> speakWithPiper(text)
+                espeak != null -> listOf(speakWithEspeak(text))
+                else -> return
+            }
+        } catch (e: Exception) {
+            lastError = e.message ?: "No se pudo reproducir la voz"
         }
     }
 
     fun stop() {
-        speaking?.destroy()
-        speaking = null
+        speaking.forEach { runCatching { it.destroy() } }
+        speaking = emptyList()
     }
 
+    /** piper writes raw audio on stdout, which goes straight into the system's player. */
+    private fun speakWithPiper(text: String): List<Process> {
+        val synth = ProcessBuilder(
+            settings.piper!!.absolutePath,
+            "--model", settings.model!!.absolutePath,
+            "--length_scale", settings.speed.toString(),
+            "--output_raw",
+        ).redirectErrorStream(false)
+
+        val play = ProcessBuilder(player!!)
+
+        val processes = ProcessBuilder.startPipeline(listOf(synth, play))
+        processes.first().outputStream.use { it.write(text.toByteArray()) }
+
+        // A player that dies immediately means there is no audio sink to speak into
+        Thread {
+            val exit = processes.last().waitFor()
+            if (exit != 0) lastError = "El reproductor de audio falló (código $exit)"
+        }.apply { isDaemon = true }.start()
+
+        return processes
+    }
+
+    private fun speakWithEspeak(text: String): Process =
+        ProcessBuilder(espeak!!, "-v", "es", "-s", "165", "-p", "70", text)
+            .redirectErrorStream(true)
+            .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+            .start()
+
     private companion object {
+        /** Piper's raw output is 22050 Hz signed 16-bit mono; every player needs telling. */
+        fun findPlayer(): List<String>? = when {
+            // The stream is named so the audio-activity check can tell her own voice apart
+            which("pw-play") != null ->
+                listOf(
+                    "pw-play", "--format=s16", "--rate=22050", "--channels=1",
+                    "--media-role=Notification", "--media-title=miku-voice", "-",
+                )
+
+            which("paplay") != null ->
+                listOf(
+                    "paplay", "--raw", "--format=s16le", "--rate=22050", "--channels=1",
+                    "--stream-name=miku-voice",
+                )
+
+            which("aplay") != null ->
+                listOf("aplay", "-q", "-r", "22050", "-f", "S16_LE", "-c", "1", "-t", "raw")
+
+            else -> null
+        }
+
         fun which(binary: String): String? =
             System.getenv("PATH")
                 ?.split(':')
-                ?.map { java.io.File(it, binary) }
+                ?.map { File(it, binary) }
                 ?.firstOrNull { it.canExecute() }
                 ?.absolutePath
     }

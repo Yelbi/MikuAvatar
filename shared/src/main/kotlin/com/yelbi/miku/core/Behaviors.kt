@@ -263,9 +263,9 @@ internal fun pickIdle(random: Random, environment: Environment): Behavior {
         10 to { r -> Cheering.random(r) },
     )
 
-    // Only offer small talk when the platform supplied something for her to say
+    // Only offer small talk when there is something to say and nothing else is playing
     val lines = environment.smallTalk
-    if (lines.isNotEmpty()) {
+    if (lines.isNotEmpty() && !environment.otherAudioPlaying) {
         choices += 8 to { r: Random -> Speaking(lines[r.nextInt(lines.size)]) }
     }
 

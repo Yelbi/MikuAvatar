@@ -14,6 +14,7 @@ class AvatarEngineTest {
         override var pointer: Point? = null,
         override val spriteScale: Float = 4f,
         override val smallTalk: List<String> = emptyList(),
+        override val otherAudioPlaying: Boolean = false,
     ) : Environment
 
     private fun engine(seed: Int = 1) = AvatarEngine(
@@ -190,6 +191,32 @@ class AvatarEngineTest {
             if (chatty.speech != null) spoke = true
         }
         assertTrue(spoke, "with phrases available she should eventually say one")
+    }
+
+    @Test
+    fun `she does not chatter over music`() {
+        val quiet = AvatarEngine(
+            FixedEnvironment(screen, smallTalk = listOf("Hola"), otherAudioPlaying = true),
+            Point(960f, 0f),
+            Random(9),
+        )
+        repeat(5_000) {
+            quiet.tick()
+            assertEquals(null, quiet.speech, "should not start talking while audio is playing")
+        }
+
+        // The same seed with nothing playing does get her talking, so the test has teeth
+        val chatty = AvatarEngine(
+            FixedEnvironment(screen, smallTalk = listOf("Hola")),
+            Point(960f, 0f),
+            Random(9),
+        )
+        var spoke = false
+        repeat(5_000) {
+            chatty.tick()
+            if (chatty.speech != null) spoke = true
+        }
+        assertTrue(spoke, "control case should have spoken")
     }
 
     @Test

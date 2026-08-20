@@ -1,5 +1,6 @@
 package com.yelbi.miku.android
 
+import android.media.AudioManager
 import com.yelbi.miku.core.Bounds
 import com.yelbi.miku.core.Environment
 import com.yelbi.miku.core.Point
@@ -13,10 +14,15 @@ import com.yelbi.miku.core.Point
 class AndroidEnvironment(
     override var screen: Bounds,
     override val spriteScale: Float,
+    private val audio: AudioManager?,
 ) : Environment {
     override var pointer: Point? = null
 
     override val smallTalk: List<String> = SMALL_TALK
+
+    /** Android already tracks this for us, so there is nothing to poll or cache. */
+    override val otherAudioPlaying: Boolean
+        get() = audio?.isMusicActive == true
 }
 
 /** The lines she comes out with on her own. */

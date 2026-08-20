@@ -1,19 +1,28 @@
 package com.yelbi.miku.desktop
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.Button
-import androidx.compose.material.ButtonDefaults
+import androidx.compose.material.CircularProgressIndicator
 import androidx.compose.material.OutlinedTextField
 import androidx.compose.material.Text
+import androidx.compose.material.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -22,7 +31,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -33,31 +45,39 @@ import java.io.File
 import javax.swing.JFileChooser
 import javax.swing.filechooser.FileNameExtensionFilter
 
-private val MIKU_TEAL = Color(0xFF39C5BB)
-private val PANEL = Color(0xFF14141C)
+private val TEAL = Color(0xFF39C5BB)
+private val TEAL_DIM = Color(0xFF2A8F89)
+private val PINK = Color(0xFFE85C9A)
+private val BACKDROP = Color(0xFF0E0E14)
+private val SURFACE = Color(0xFF181822)
+private val SURFACE_HIGH = Color(0xFF22222E)
+private val TEXT = Color(0xFFE8E8F0)
+private val TEXT_DIM = Color(0xFF8B8B9C)
 
 /**
  * Where the user talks to her: type a line, speak one, or hand her a file to look at.
  *
- * Her answers are not shown here on purpose — they go to the speech bubble above her head and
- * out through the speakers, which is the whole point of having her on the desktop rather than
- * in a chat box. This window is only the input side.
+ * Her answers land in the speech bubble above her head and come out of the speakers rather than
+ * scrolling past in here — she is a character on the desktop, not a chat log. This window shows
+ * only the last thing she said, as a reminder of where the conversation is.
  */
 @Composable
 fun ApplicationScope.ChatWindow(
+    portrait: ImageBitmap,
     onClose: () -> Unit,
     onSend: (String, List<File>) -> Unit,
     onListen: () -> Unit,
     listeningAvailable: Boolean,
+    lastSaid: String?,
     status: String,
+    voiceDescription: String,
     busy: Boolean,
 ) {
     var draft by remember { mutableStateOf("") }
     var attachments by remember { mutableStateOf(listOf<File>()) }
 
     fun send() {
-        if (busy) return
-        if (draft.isBlank() && attachments.isEmpty()) return
+        if (busy || (draft.isBlank() && attachments.isEmpty())) return
         onSend(draft, attachments)
         draft = ""
         attachments = emptyList()
@@ -65,60 +85,179 @@ fun ApplicationScope.ChatWindow(
 
     Window(
         onCloseRequest = onClose,
-        state = rememberWindowState(size = DpSize(460.dp, 260.dp)),
+        state = rememberWindowState(size = DpSize(520.dp, 420.dp)),
         title = "Hablar con Miku",
         resizable = true,
         alwaysOnTop = true,
     ) {
-        Column(
-            Modifier.fillMaxSize().background(PANEL).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            OutlinedTextField(
-                value = draft,
-                onValueChange = { draft = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("Dile algo", color = MIKU_TEAL) },
-                singleLine = false,
-                maxLines = 4,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = { send() }),
-            )
+        Column(Modifier.fillMaxSize().background(BACKDROP)) {
 
-            if (attachments.isNotEmpty()) {
-                Text(
-                    text = "Le enseñas: " + attachments.joinToString { it.name },
-                    color = Color(0xFFBFBFC7),
-                    fontSize = 12.sp,
+            Header(portrait, busy, voiceDescription)
+
+            Column(
+                Modifier.fillMaxSize().padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                LastLine(lastSaid)
+
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = { Text("Escríbele algo…", color = TEXT_DIM) },
+                    textStyle = androidx.compose.ui.text.TextStyle(color = TEXT, fontSize = 14.sp),
+                    shape = RoundedCornerShape(12.dp),
+                    maxLines = 3,
+                    keyboardOptions = KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = { send() }),
+                    colors = TextFieldDefaults.outlinedTextFieldColors(
+                        textColor = TEXT,
+                        cursorColor = TEAL,
+                        focusedBorderColor = TEAL,
+                        unfocusedBorderColor = SURFACE_HIGH,
+                        backgroundColor = SURFACE,
+                    ),
                 )
-            }
 
+                if (attachments.isNotEmpty()) {
+                    AttachmentRow(attachments) { attachments = attachments - it }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PillButton(
+                        label = "Adjuntar",
+                        accent = SURFACE_HIGH,
+                        textColor = TEXT,
+                        enabled = true,
+                    ) { chooseFiles()?.let { attachments = attachments + it } }
+
+                    PillButton(
+                        label = if (listeningAvailable) "Hablar" else "Sin micro",
+                        accent = if (listeningAvailable) PINK else SURFACE_HIGH,
+                        textColor = if (listeningAvailable) Color.White else TEXT_DIM,
+                        enabled = listeningAvailable && !busy,
+                        onClick = onListen,
+                    )
+
+                    Spacer(Modifier.width(1.dp).height(1.dp))
+
+                    PillButton(
+                        label = "Enviar",
+                        accent = if (busy) TEAL_DIM else TEAL,
+                        textColor = Color(0xFF08131A),
+                        enabled = !busy,
+                        onClick = { send() },
+                    )
+                }
+
+                Text(status, color = TEXT_DIM, fontSize = 12.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Header(portrait: ImageBitmap, busy: Boolean, voiceDescription: String) {
+    Row(
+        Modifier.fillMaxWidth().background(SURFACE).padding(horizontal = 18.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Box(
+            Modifier.size(46.dp)
+                .background(Color(0xFF10303A), CircleShape)
+                .border(2.dp, TEAL, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Image(
+                bitmap = portrait,
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                filterQuality = FilterQuality.None,
+                modifier = Modifier.size(36.dp),
+            )
+        }
+
+        Column(Modifier.weight(1f)) {
+            Text("Hatsune Miku", color = TEXT, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Text(
+                text = if (busy) "pensando…" else "voz: $voiceDescription",
+                color = if (busy) TEAL else TEXT_DIM,
+                fontSize = 11.sp,
+            )
+        }
+
+        if (busy) {
+            CircularProgressIndicator(color = TEAL, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+        } else {
+            Box(Modifier.size(9.dp).background(TEAL, CircleShape))
+        }
+    }
+}
+
+/** The last thing she said, so the window is not a blank box between turns. */
+@Composable
+private fun LastLine(text: String?) {
+    Box(
+        Modifier.fillMaxWidth()
+            .background(SURFACE, RoundedCornerShape(12.dp))
+            .border(1.dp, SURFACE_HIGH, RoundedCornerShape(12.dp))
+            .padding(14.dp),
+    ) {
+        Text(
+            text = text ?: "Todavía no ha dicho nada.",
+            color = if (text == null) TEXT_DIM else TEXT,
+            fontSize = 14.sp,
+            lineHeight = 20.sp,
+        )
+    }
+}
+
+@Composable
+private fun AttachmentRow(files: List<File>, onRemove: (File) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Le enseñas", color = TEAL, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+        files.forEach { file ->
             Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                Modifier.fillMaxWidth()
+                    .background(SURFACE, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Button(
-                    onClick = { chooseFiles()?.let { attachments = attachments + it } },
-                    colors = ButtonDefaults.buttonColors(backgroundColor = Color(0xFF2A2A38)),
-                ) { Text("Adjuntar", color = Color.White) }
-
-                Button(
-                    onClick = onListen,
-                    enabled = listeningAvailable && !busy,
-                    colors = ButtonDefaults.buttonColors(backgroundColor = Color(0xFF2A2A38)),
-                ) { Text(if (listeningAvailable) "Hablar" else "Sin micro", color = Color.White) }
-
-                Button(
-                    onClick = { send() },
-                    enabled = !busy,
-                    modifier = Modifier.width(120.dp),
-                    colors = ButtonDefaults.buttonColors(backgroundColor = MIKU_TEAL),
-                ) { Text("Enviar", color = Color.Black) }
+                Text(file.name, color = TEXT, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                Box(
+                    Modifier.background(SURFACE_HIGH, RoundedCornerShape(6.dp))
+                        .clickable { onRemove(file) }
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                ) {
+                    Text("quitar", color = TEXT_DIM, fontSize = 11.sp)
+                }
             }
-
-            Text(status, color = Color(0xFF8F8FA0), fontSize = 12.sp)
         }
+    }
+}
+
+@Composable
+private fun PillButton(
+    label: String,
+    accent: Color,
+    textColor: Color,
+    enabled: Boolean,
+    onClick: () -> Unit = {},
+) {
+    Box(
+        Modifier
+            .background(if (enabled) accent else SURFACE, RoundedCornerShape(10.dp))
+            .let { if (enabled) it.clickable(onClick = onClick) else it }
+            .padding(horizontal = 18.dp, vertical = 11.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = if (enabled) textColor else TEXT_DIM,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+        )
     }
 }
 

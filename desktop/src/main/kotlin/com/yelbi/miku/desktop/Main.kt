@@ -69,13 +69,18 @@ fun main() = application {
     val scope = rememberCoroutineScope()
 
     var chatOpen by remember { mutableStateOf(false) }
+    var lastSaid by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var status by remember {
         mutableStateOf(
-            if (brain == null) {
-                "Sin API key: pon ollama.apiKey en ~/.config/miku-avatar/config.properties"
-            } else {
-                "Lista para hablar"
+            when {
+                brain == null ->
+                    "Sin API key: pon ollama.apiKey en ~/.config/miku-avatar/config.properties"
+
+                !ears.available ->
+                    "Lista. Sin micrófono: falta el entorno en ~/.local/opt/miku-stt"
+
+                else -> "Lista para hablar"
             },
         )
     }
@@ -98,8 +103,9 @@ fun main() = application {
             busy = false
             when (reply) {
                 is Reply.Said -> {
-                    status = "Dijo algo"
+                    lastSaid = reply.text
                     engine.say(reply.text)
+                    status = voice.lastError ?: "Lista"
                 }
                 is Reply.Failed -> status = "No pudo responder: ${reply.reason}"
             }
@@ -175,7 +181,18 @@ fun main() = application {
                 val line = engine.speech
                 if (line != speech) {
                     speech = line
-                    if (line != null) voice.say(line) else voice.stop()
+                    if (line != null) {
+                        // Something else is already playing: let her answer in the bubble
+                        // rather than talk over the music
+                        if (environment.otherAudioPlaying) {
+                            status = "Hay audio sonando, contesta en silencio"
+                        } else {
+                            voice.say(line)
+                            voice.lastError?.let { status = it }
+                        }
+                    } else {
+                        voice.stop()
+                    }
                 }
                 speechAnchor = avatar.position
 
@@ -238,6 +255,9 @@ fun main() = application {
 
     if (chatOpen) {
         ChatWindow(
+            portrait = sprites[Sprite.SIT_0],
+            lastSaid = lastSaid,
+            voiceDescription = voice.description,
             onClose = { chatOpen = false },
             onSend = ::talk,
             onListen = ::listen,

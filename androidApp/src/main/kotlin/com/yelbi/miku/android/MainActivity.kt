@@ -7,50 +7,242 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.text.InputType
 import android.view.Gravity
-import android.view.ViewGroup
+import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
+import com.yelbi.miku.brain.Document
+import com.yelbi.miku.brain.MikuBrain
+import com.yelbi.miku.brain.Reply
+import kotlinx.coroutines.launch
+import java.util.Locale
 
 /**
- * The only screen the app has: it exists to get the two permissions the overlay needs and to
- * turn the avatar on and off. Everything else happens in [OverlayService].
+ * The phone's side of the conversation: type to her or speak to her, and her answer comes back
+ * through the overlay's speech bubble and out loud, exactly as on the desktop.
+ *
+ * The overlay itself is a separate service, so this screen can be closed while she stays on
+ * screen; replies are handed over with [OverlayService.say].
  */
 class MainActivity : ComponentActivity() {
 
     private lateinit var status: TextView
-    private lateinit var permissionButton: Button
-    private lateinit var toggleButton: Button
+    private lateinit var lastLine: TextView
+    private lateinit var input: EditText
+    private lateinit var overlayButton: Button
+    private lateinit var micButton: Button
+    private lateinit var sendButton: Button
+
+    private var brain: MikuBrain? = null
+    private var recognizer: SpeechRecognizer? = null
+    private var showing = false
+    private var busy = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        buildUi()
 
-        status = TextView(this).apply { textSize = 16f }
-        permissionButton = Button(this).apply {
-            text = getString(R.string.grant_permission)
-            setOnClickListener { requestOverlayPermission() }
+        brain = AndroidBrainConfig.load(this)?.let { MikuBrain(it) }
+        requestNotificationPermission()
+        refresh()
+    }
+
+    // ---------------------------------------------------------------- layout
+
+    private fun buildUi() {
+        val density = resources.displayMetrics.density
+
+        fun heading(text: String, size: Float, colour: Int) = TextView(this).apply {
+            this.text = text
+            textSize = size
+            setTextColor(colour)
         }
-        toggleButton = Button(this).apply {
-            text = getString(R.string.start)
-            setOnClickListener { toggleAvatar() }
+
+        fun pill(label: String, fill: Int, textColour: Int) = Button(this).apply {
+            text = label
+            isAllCaps = false
+            textSize = 14f
+            setTextColor(textColour)
+            background = rounded(fill, 12f, density)
+            stateListAnimator = null
+        }
+
+        status = heading("", 12f, Palette.TEXT_DIM)
+        lastLine = heading("Todavía no ha dicho nada.", 15f, Palette.TEXT_DIM).apply {
+            background = rounded(Palette.SURFACE, 12f, density, Palette.SURFACE_HIGH)
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+        }
+
+        input = EditText(this).apply {
+            hint = "Escríbele algo…"
+            setHintTextColor(Palette.TEXT_DIM)
+            setTextColor(Palette.TEXT)
+            textSize = 15f
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            maxLines = 3
+            background = rounded(Palette.SURFACE, 12f, density, Palette.SURFACE_HIGH)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+        }
+
+        micButton = pill("Hablar", Palette.PINK, android.graphics.Color.WHITE).apply {
+            setOnClickListener { listen() }
+        }
+        sendButton = pill("Enviar", Palette.TEAL, Palette.ON_TEAL).apply {
+            setOnClickListener { send(input.text.toString()) }
+        }
+        overlayButton = pill("Mostrar a Miku", Palette.SURFACE_HIGH, Palette.TEXT).apply {
+            setOnClickListener { toggleOverlay() }
+        }
+
+        val buttons = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(micButton, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(View(this@MainActivity), LinearLayout.LayoutParams(dp(10), 1))
+            addView(sendButton, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        }
+
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(28), dp(20), dp(28))
+            addView(heading("Hatsune Miku", 22f, Palette.TEXT))
+            addView(spacer(dp(4)))
+            addView(status)
+            addView(spacer(dp(20)))
+            addView(lastLine, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(spacer(dp(16)))
+            addView(input, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(spacer(dp(12)))
+            addView(buttons, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(spacer(dp(24)))
+            addView(overlayButton, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
 
         setContentView(
-            LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                setPadding(48, 48, 48, 48)
-                layoutParams = ViewGroup.LayoutParams(MATCH, MATCH)
-                addView(status)
-                addView(permissionButton)
-                addView(toggleButton)
+            ScrollView(this).apply {
+                setBackgroundColor(Palette.BACKDROP)
+                addView(column, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             },
         )
+    }
 
-        requestNotificationPermission()
+    private fun spacer(height: Int) = View(this).apply {
+        layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, height)
+    }
+
+    // ---------------------------------------------------------------- talking
+
+    private fun send(text: String) {
+        val line = text.trim()
+        if (line.isEmpty() || busy) return
+
+        val thinking = brain ?: run {
+            status.text = "Sin API key. Ponla en ${AndroidBrainConfig.configFile(this).name}"
+            return
+        }
+
+        busy = true
+        status.text = "Pensando…"
+        input.setText("")
+
+        lifecycleScope.launch {
+            when (val reply = thinking.ask(line, emptyList(), emptyList<Document>())) {
+                is Reply.Said -> {
+                    lastLine.text = reply.text
+                    lastLine.setTextColor(Palette.TEXT)
+                    status.text = if (showing) "Lo dice en pantalla" else "Muéstrala para oírla"
+                    OverlayService.say(this@MainActivity, reply.text)
+                }
+
+                is Reply.Failed -> status.text = "No pudo responder: ${reply.reason}"
+            }
+            busy = false
+        }
+    }
+
+    /** Uses Android's own recogniser, so there is no model to ship or download. */
+    private fun listen() {
+        if (busy) return
+        if (!hasMicrophonePermission()) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_MICROPHONE)
+            return
+        }
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            status.text = "Este móvil no trae reconocimiento de voz"
+            return
+        }
+
+        recognizer?.destroy()
+        recognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
+            setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) { status.text = "Escuchando…" }
+                override fun onBeginningOfSpeech() = Unit
+                override fun onRmsChanged(rmsdB: Float) = Unit
+                override fun onBufferReceived(buffer: ByteArray?) = Unit
+                override fun onEndOfSpeech() { status.text = "Transcribiendo…" }
+                override fun onEvent(eventType: Int, params: Bundle?) = Unit
+                override fun onPartialResults(partialResults: Bundle?) = Unit
+
+                override fun onError(error: Int) {
+                    status.text = when (error) {
+                        SpeechRecognizer.ERROR_NO_MATCH -> "No te entendí"
+                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No oí nada"
+                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Falta permiso de micrófono"
+                        else -> "Error del micrófono ($error)"
+                    }
+                }
+
+                override fun onResults(results: Bundle?) {
+                    val heard = results
+                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull()
+                        .orEmpty()
+
+                    if (heard.isBlank()) {
+                        status.text = "No te entendí"
+                    } else {
+                        input.setText(heard)
+                        send(heard)
+                    }
+                }
+            })
+
+            startListening(
+                Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(
+                        RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                        RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
+                    )
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale("es", "ES").toLanguageTag())
+                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+                },
+            )
+        }
+    }
+
+    // ---------------------------------------------------------------- overlay
+
+    private fun toggleOverlay() {
+        if (!Settings.canDrawOverlays(this)) {
+            startActivity(
+                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")),
+            )
+            return
+        }
+        if (showing) OverlayService.stop(this) else OverlayService.start(this)
+        showing = !showing
+        refresh()
     }
 
     override fun onResume() {
@@ -59,50 +251,37 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun refresh() {
-        val granted = canDrawOverlays()
-        permissionButton.isEnabled = !granted
-        toggleButton.isEnabled = granted
-        status.text = if (granted) {
-            getString(R.string.notification_text)
-        } else {
-            getString(R.string.grant_permission)
+        overlayButton.text = if (showing) "Ocultar a Miku" else "Mostrar a Miku"
+        if (status.text.isNullOrBlank()) {
+            status.text = when {
+                brain == null -> "Sin API key configurada"
+                !Settings.canDrawOverlays(this) -> "Falta el permiso para mostrarse sobre otras apps"
+                else -> "Lista para hablar"
+            }
         }
     }
 
-    private fun canDrawOverlays(): Boolean = Settings.canDrawOverlays(this)
+    // ---------------------------------------------------------------- permissions
 
-    private fun requestOverlayPermission() {
-        startActivity(
-            Intent(
-                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                Uri.parse("package:$packageName"),
-            ),
-        )
-    }
+    private fun hasMicrophonePermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
 
     private fun requestNotificationPermission() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
             PackageManager.PERMISSION_GRANTED
-        if (!granted) {
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
-        }
+        if (!granted) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
     }
 
-    private fun toggleAvatar() {
-        if (showing) {
-            OverlayService.stop(this)
-            toggleButton.text = getString(R.string.start)
-        } else {
-            OverlayService.start(this)
-            toggleButton.text = getString(R.string.stop)
-        }
-        showing = !showing
+    override fun onDestroy() {
+        recognizer?.destroy()
+        recognizer = null
+        super.onDestroy()
     }
-
-    private var showing = false
 
     private companion object {
-        const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
+        const val REQUEST_MICROPHONE = 2
+        const val REQUEST_NOTIFICATIONS = 1
     }
 }

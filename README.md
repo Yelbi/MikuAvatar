@@ -67,9 +67,17 @@ picture or hand her a document; she answers in character, in her speech bubble a
 * **Eyes** — images go to the model as base64 alongside the message.
 * **Reading** — documents are extracted to text first: `pdftotext` for PDFs, direct for
   anything textual.
-* **Ears** — `scripts/listen.py` records one spoken turn and transcribes it with
+* **Ears** — on the desktop, `scripts/listen.py` records one spoken turn and transcribes it with
   faster-whisper, running in its own virtualenv at `~/.local/opt/miku-stt`. It starts recording
-  when you speak and stops after a short silence.
+  when you speak and stops after a short silence. On Android it is the system recogniser, so
+  there is no model to ship.
+* **Voice** — piper, a neural voice, with espeak-ng as the fallback so she is never mute.
+  The model lives in `~/.local/share/miku-voices`; swap it by pointing `voice.model` at another
+  `.onnx` from [rhasspy/piper-voices](https://huggingface.co/rhasspy/piper-voices).
+  `voice.speed` below 1 speaks faster. Android uses its own text-to-speech.
+* **Manners** — she goes quiet when something else is playing: no small talk, and answers arrive
+  in the bubble without being read out. On the phone she also stops entirely while the screen is
+  off, rather than chatting away in a pocket.
 
 ### Credentials
 

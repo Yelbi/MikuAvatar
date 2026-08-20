@@ -25,6 +25,16 @@ interface Environment {
      */
     val smallTalk: List<String>
         get() = emptyList()
+
+    /**
+     * Whether something else is already playing audio — music, a video, a call.
+     *
+     * When it is, she keeps quiet: she does not start chatting on her own, and the platform
+     * skips reading her lines aloud. Answering a direct question still works, it just arrives
+     * silently in the bubble instead of talking over the song.
+     */
+    val otherAudioPlaying: Boolean
+        get() = false
 }
 
 /**

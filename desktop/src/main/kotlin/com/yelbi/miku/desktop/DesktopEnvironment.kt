@@ -36,4 +36,9 @@ class DesktopEnvironment : Environment {
     override val spriteScale: Float = 4f
 
     override val smallTalk: List<String> = SMALL_TALK
+
+    private val audio = AudioActivity()
+
+    override val otherAudioPlaying: Boolean
+        get() = audio.playing
 }

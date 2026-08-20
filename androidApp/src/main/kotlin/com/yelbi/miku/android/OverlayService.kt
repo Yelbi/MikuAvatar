@@ -5,9 +5,13 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.os.PowerManager
 import android.graphics.PixelFormat
+import android.media.AudioManager
 import android.os.Build
 import android.os.IBinder
 import android.speech.tts.TextToSpeech
@@ -56,6 +60,25 @@ class OverlayService : Service() {
     private var voice: TextToSpeech? = null
     private var voiceReady = false
 
+    /**
+     * Whether the display is on. With it off there is nothing to look at, so she stops moving
+     * and stops talking: otherwise she chatters away in a pocket and burns battery doing it.
+     */
+    private var awake: Boolean = true
+
+    private val screenWatcher = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    awake = false
+                    voice?.stop()
+                }
+
+                Intent.ACTION_SCREEN_ON -> awake = true
+            }
+        }
+    }
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     /** How much bigger than the 128px sprite grid the avatar is drawn. */
@@ -67,6 +90,16 @@ class OverlayService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // The chat screen hands her replies over this way rather than binding to the service
+        if (intent?.action == ACTION_SAY) {
+            intent.getStringExtra(EXTRA_TEXT)?.let { line ->
+                if (::engine.isInitialized) engine.say(line)
+            }
+        }
+        return START_STICKY
+    }
+
     override fun onCreate() {
         super.onCreate()
         startInForeground()
@@ -77,7 +110,7 @@ class OverlayService : Service() {
         scale = max(2f, (resources.displayMetrics.density * SPRITE_ZOOM).roundToInt().toFloat())
 
         val area = screenBounds()
-        environment = AndroidEnvironment(area, scale)
+        environment = AndroidEnvironment(area, scale, getSystemService(AudioManager::class.java))
         engine = AvatarEngine(environment, Point(area.left + area.width / 2f, area.top.toFloat()))
 
         view = AvatarView(this, ::onTouch)
@@ -94,6 +127,16 @@ class OverlayService : Service() {
         }
 
         windowManager.addView(view, layout)
+
+        awake = getSystemService(PowerManager::class.java)?.isInteractive ?: true
+        registerReceiver(
+            screenWatcher,
+            IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
+            },
+        )
+
         startVoice()
         startTicking()
     }
@@ -153,6 +196,12 @@ class OverlayService : Service() {
 
     private fun startTicking() = scope.launch {
         while (isActive) {
+            if (!awake) {
+                // Idle cheaply while the screen is off rather than ticking 25 times a second
+                delay(SLEEPING_POLL_MS)
+                continue
+            }
+
             environment.screen = screenBounds()
             engine.tick()
 
@@ -166,7 +215,8 @@ class OverlayService : Service() {
             val line = engine.speech
             if (line != lastSpeech) {
                 lastSpeech = line
-                if (line != null && voiceReady) {
+                // Stay quiet over music or a video; the bubble still shows what she said
+                if (line != null && voiceReady && !environment.otherAudioPlaying) {
                     voice?.speak(line, TextToSpeech.QUEUE_FLUSH, null, "miku")
                 }
             }
@@ -267,6 +317,7 @@ class OverlayService : Service() {
 
     override fun onDestroy() {
         scope.cancel()
+        runCatching { unregisterReceiver(screenWatcher) }
         voice?.stop()
         voice?.shutdown()
         voice = null
@@ -279,11 +330,18 @@ class OverlayService : Service() {
     }
 
     companion object {
+        /** Tells a running overlay to speak a line. */
+        const val ACTION_SAY = "com.yelbi.miku.SAY"
+        const val EXTRA_TEXT = "text"
+
         private const val CHANNEL_ID = "miku-avatar"
         private const val NOTIFICATION_ID = 1
 
         /** How much bigger than the display density the pixel art is drawn. */
         private const val SPRITE_ZOOM = 1.8f
+
+        /** How often to check back while the screen is off. */
+        private const val SLEEPING_POLL_MS = 1_000L
 
         fun start(context: Context) {
             context.startForegroundService(Intent(context, OverlayService::class.java))
@@ -291,6 +349,16 @@ class OverlayService : Service() {
 
         fun stop(context: Context) {
             context.stopService(Intent(context, OverlayService::class.java))
+        }
+
+        /** Asks the overlay, if it is running, to say [text] out loud. */
+        fun say(context: Context, text: String) {
+            context.startService(
+                Intent(context, OverlayService::class.java).apply {
+                    action = ACTION_SAY
+                    putExtra(EXTRA_TEXT, text)
+                },
+            )
         }
     }
 }
