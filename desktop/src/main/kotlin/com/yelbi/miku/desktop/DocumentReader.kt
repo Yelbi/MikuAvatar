@@ -29,7 +29,7 @@ object DocumentReader {
         val binary = which("pdftotext") ?: return "[Hace falta pdftotext para leer ${file.name}]"
         return try {
             val process = ProcessBuilder(binary, "-layout", file.absolutePath, "-")
-                .redirectErrorStream(false)
+                .redirectError(ProcessBuilder.Redirect.DISCARD)
                 .start()
             val text = process.inputStream.bufferedReader().readText()
             process.waitFor(30, TimeUnit.SECONDS)

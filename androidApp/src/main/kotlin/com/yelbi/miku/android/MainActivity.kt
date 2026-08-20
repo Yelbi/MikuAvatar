@@ -47,7 +47,6 @@ class MainActivity : ComponentActivity() {
 
     private var brain: MikuBrain? = null
     private var recognizer: SpeechRecognizer? = null
-    private var showing = false
     private var busy = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -161,7 +160,11 @@ class MainActivity : ComponentActivity() {
                 is Reply.Said -> {
                     lastLine.text = reply.text
                     lastLine.setTextColor(Palette.TEXT)
-                    status.text = if (showing) "Lo dice en pantalla" else "Muéstrala para oírla"
+                    status.text = if (OverlayService.running) {
+                        "Lo dice en pantalla"
+                    } else {
+                        "Muéstrala para oírla"
+                    }
                     OverlayService.say(this@MainActivity, reply.text)
                 }
 
@@ -240,8 +243,7 @@ class MainActivity : ComponentActivity() {
             )
             return
         }
-        if (showing) OverlayService.stop(this) else OverlayService.start(this)
-        showing = !showing
+        if (OverlayService.running) OverlayService.stop(this) else OverlayService.start(this)
         refresh()
     }
 
@@ -251,7 +253,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun refresh() {
-        overlayButton.text = if (showing) "Ocultar a Miku" else "Mostrar a Miku"
+        overlayButton.text = if (OverlayService.running) "Ocultar a Miku" else "Mostrar a Miku"
         if (status.text.isNullOrBlank()) {
             status.text = when {
                 brain == null -> "Sin API key configurada"

@@ -135,12 +135,15 @@ class Voice(private val settings: VoiceSettings = VoiceSettings.load()) {
             "--model", settings.model!!.absolutePath,
             "--length_scale", settings.speed.toString(),
             "--output_raw",
-        ).redirectErrorStream(false)
+        )
+            // piper logs a line per utterance; nobody reads that pipe, and a full one would
+            // wedge the process mid-sentence
+            .redirectError(ProcessBuilder.Redirect.DISCARD)
 
-        val play = ProcessBuilder(player!!)
+        val play = ProcessBuilder(player!!).redirectError(ProcessBuilder.Redirect.DISCARD)
 
         val processes = ProcessBuilder.startPipeline(listOf(synth, play))
-        processes.first().outputStream.use { it.write(text.toByteArray()) }
+        processes.first().outputStream.use { it.write((text + "\n").toByteArray()) }
 
         // A player that dies immediately means there is no audio sink to speak into
         Thread {

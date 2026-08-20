@@ -20,6 +20,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.WindowInsets
 import android.view.WindowManager
+import androidx.core.content.ContextCompat
 import com.yelbi.miku.core.AvatarEngine
 import com.yelbi.miku.core.Bounds
 import com.yelbi.miku.core.Physics
@@ -129,13 +130,18 @@ class OverlayService : Service() {
         windowManager.addView(view, layout)
 
         awake = getSystemService(PowerManager::class.java)?.isInteractive ?: true
-        registerReceiver(
+        ContextCompat.registerReceiver(
+            this,
             screenWatcher,
             IntentFilter().apply {
                 addAction(Intent.ACTION_SCREEN_OFF)
                 addAction(Intent.ACTION_SCREEN_ON)
             },
+            // These are protected system broadcasts, but recent targets want it said out loud
+            ContextCompat.RECEIVER_NOT_EXPORTED,
         )
+
+        running = true
 
         startVoice()
         startTicking()
@@ -316,6 +322,7 @@ class OverlayService : Service() {
     }
 
     override fun onDestroy() {
+        running = false
         scope.cancel()
         runCatching { unregisterReceiver(screenWatcher) }
         voice?.stop()
@@ -330,6 +337,14 @@ class OverlayService : Service() {
     }
 
     companion object {
+        /**
+         * Whether the overlay is on screen right now. The activity used to keep its own flag,
+         * which quietly lied whenever the screen was recreated or the service died on its own.
+         */
+        @Volatile
+        var running: Boolean = false
+            private set
+
         /** Tells a running overlay to speak a line. */
         const val ACTION_SAY = "com.yelbi.miku.SAY"
         const val EXTRA_TEXT = "text"

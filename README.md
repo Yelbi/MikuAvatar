@@ -24,9 +24,22 @@ whatever is underneath with no passthrough flags to get wrong.
 ## Building and running
 
 ```sh
+./miku.sh              # arranca a Miku (compila la primera vez, luego es instantáneo)
+./miku.sh --status     # ¿está corriendo? ¿qué voz? ¿hay micrófono?
+./miku.sh --stop
+./miku.sh --rebuild    # tras cambiar código
+./miku.sh --check      # prueba su cerebro sin abrirla
+```
+
+`miku.sh` builds a self-contained distribution with its own JRE, so day-to-day starts do not
+wait on Gradle. **Run it from your own terminal**: an app launched from a sandboxed process
+inherits no access to PipeWire, and she comes up mute and deaf with no error to show for it.
+
+For the rest:
+
+```sh
 . ./env.sh          # toolchain lives under $HOME; also fixes the noexec /tmp problem
 
-./gradlew :desktop:run              # run on this machine
 ./gradlew :androidApp:assembleDebug # build the APK
 ./gradlew :shared:test              # engine tests, no display needed
 

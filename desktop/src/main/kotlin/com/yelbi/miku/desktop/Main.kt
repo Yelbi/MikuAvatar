@@ -65,6 +65,7 @@ fun main() = application {
     val windowState = rememberWindowState(size = DpSize(tileWidth.dp, tileHeight.dp))
     val voice = remember { Voice() }
     val ears = remember { Ears() }
+    val fling = remember { Throw() }
     val brain = remember { BrainConfigLoader.load()?.let { MikuBrain(it) } }
     val scope = rememberCoroutineScope()
 
@@ -205,7 +206,7 @@ fun main() = application {
                 // Remember how fast the pointer is moving, so letting go can fling her
                 val now = environment.pointer
                 if (avatar.held && now != null && previousPointer != null) {
-                    throwVelocity = Point(now.x - previousPointer!!.x, now.y - previousPointer!!.y)
+                    fling.velocity = Point(now.x - previousPointer!!.x, now.y - previousPointer!!.y)
                 }
                 previousPointer = now
 
@@ -223,12 +224,12 @@ fun main() = application {
                                 if (event.buttons.isSecondaryPressed) {
                                     menu.show(window, 0, 0)
                                 } else {
-                                    throwVelocity = Point(0f, 0f)
+                                    fling.velocity = Point(0f, 0f)
                                     engine.startDrag()
                                 }
 
                             PointerEventType.Release ->
-                                if (engine.avatar.held) engine.endDrag(throwVelocity)
+                                if (engine.avatar.held) engine.endDrag(fling.velocity)
 
                             else -> Unit
                         }
@@ -314,8 +315,17 @@ private fun ApplicationScope.SpeechBubble(text: String, anchor: Point, spriteHei
     }
 }
 
-/** Pointer speed at the moment of release, in pixels per tick. */
-private var throwVelocity: Point = Point(0f, 0f)
+/**
+ * Pointer speed at the moment of release, in pixels per tick.
+ *
+ * A holder rather than a bare variable because the tick loop writes it and the pointer handler
+ * reads it, and top-level mutable state in a Compose app is a trap waiting for the second
+ * window.
+ */
+private class Throw {
+    @Volatile
+    var velocity: Point = Point(0f, 0f)
+}
 
 /** Long enough for her to fall in and land before she greets you. */
 private const val TICKS_BEFORE_GREETING = 75

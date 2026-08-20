@@ -28,5 +28,17 @@ tasks.register<JavaExec>("brainCheck") {
 compose.desktop {
     application {
         mainClass = "com.yelbi.miku.desktop.MainKt"
+
+        nativeDistributions {
+            // The packaged build ships a trimmed JRE built by jlink, which leaves out anything
+            // Compose does not itself reference. Her brain talks HTTPS, so the HTTP client and
+            // the elliptic-curve provider have to be asked for explicitly — without them the
+            // app dies on startup with ClassNotFoundException, but only when packaged.
+            modules("java.net.http", "jdk.crypto.ec", "java.naming")
+
+            packageName = "Miku"
+            packageVersion = "1.0.0"
+            description = "Un avatar de Hatsune Miku que vive en el escritorio"
+        }
     }
 }

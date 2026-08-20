@@ -1,6 +1,8 @@
 package com.yelbi.miku.brain
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -77,6 +79,9 @@ class MikuBrain(
     /** The running conversation, oldest first, excluding the system prompt. */
     private val history = mutableListOf<WireMessage>()
 
+    /** Two overlapping questions would otherwise interleave their turns in [history]. */
+    private val turnLock = Mutex()
+
     /**
      * Sends [text] along with anything she is being shown, and returns what she says back.
      *
@@ -88,6 +93,14 @@ class MikuBrain(
         images: List<ByteArray> = emptyList(),
         documents: List<Document> = emptyList(),
     ): Reply = withContext(Dispatchers.IO) {
+        turnLock.withLock { askOneTurn(text, images, documents) }
+    }
+
+    private suspend fun askOneTurn(
+        text: String,
+        images: List<ByteArray>,
+        documents: List<Document>,
+    ): Reply {
         val prompt = buildString {
             documents.forEach { document ->
                 append("[Documento: ").append(document.name).append("]\n")
@@ -114,7 +127,7 @@ class MikuBrain(
             },
         )
 
-        try {
+        return try {
             val request = HttpRequest.newBuilder(URI.create(config.endpoint))
                 .timeout(Duration.ofSeconds(90))
                 .header("Authorization", "Bearer ${config.apiKey}")
@@ -124,26 +137,49 @@ class MikuBrain(
 
             val response = http.send(request, HttpResponse.BodyHandlers.ofString())
             if (response.statusCode() !in 200..299) {
-                return@withContext Reply.Failed(describe(response.statusCode(), response.body()))
+                return Reply.Failed(describe(response.statusCode(), response.body()))
             }
 
             val parsed = json.decodeFromString(WireResponse.serializer(), response.body())
-            parsed.error?.let { return@withContext Reply.Failed(it) }
+            parsed.error?.let { return Reply.Failed(it) }
 
             val said = parsed.message?.content?.trim().orEmpty()
             if (said.isEmpty()) {
-                return@withContext Reply.Failed("La respuesta llegó vacía")
+                return Reply.Failed("La respuesta llegó vacía")
             }
 
-            // Only remember exchanges that worked, so a failure does not poison the thread.
-            // Images are dropped from history: resending them every turn would be wasteful.
-            history += outgoing.copy(images = null)
-            history += WireMessage("assistant", said)
-
+            remember(text, documents, said)
             Reply.Said(said)
         } catch (e: Exception) {
             Reply.Failed(e.message ?: e::class.simpleName ?: "Error desconocido")
         }
+    }
+
+    /**
+     * Files what was said, in a form worth carrying forward.
+     *
+     * Only exchanges that worked are kept, so a failure does not poison the thread. Images and
+     * document bodies are replaced by a note: resending a whole PDF on every later turn would
+     * cost a fortune and grow without limit, while "le enseñaste informe.pdf" keeps the thread
+     * making sense.
+     */
+    private fun remember(text: String, documents: List<Document>, said: String) {
+        val note = buildString {
+            if (documents.isNotEmpty()) {
+                append("[le enseñaste: ")
+                append(documents.joinToString { it.name })
+                append("]")
+                if (text.isNotBlank()) append(' ')
+            }
+            append(text.trim())
+        }
+
+        history += WireMessage("user", note.ifBlank { "[una imagen]" })
+        history += WireMessage("assistant", said)
+
+        // Keep the list itself bounded, not just what gets sent
+        val cap = config.historyTurns * 2
+        while (history.size > cap) history.removeAt(0)
     }
 
     /** Forgets the conversation so far. Her personality is unaffected. */

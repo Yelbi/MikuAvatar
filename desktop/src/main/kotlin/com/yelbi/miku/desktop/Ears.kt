@@ -35,7 +35,9 @@ class Ears(
 
         try {
             val process = ProcessBuilder(python.absolutePath, script.absolutePath)
-                .redirectErrorStream(false)
+                // The script narrates progress on stderr and Whisper adds its own; that pipe
+                // is never read, so it has to go somewhere that cannot fill up
+                .redirectError(ProcessBuilder.Redirect.DISCARD)
                 .start()
 
             val heard = process.inputStream.bufferedReader().readText().trim()

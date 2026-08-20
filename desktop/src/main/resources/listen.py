@@ -45,6 +45,11 @@ def capture(threshold: float, silence_seconds: float, max_seconds: float) -> np.
             raw = process.stdout.read(CHUNK_FRAMES * 2)
             if not raw:
                 break
+            # A final short read at EOF can leave a dangling byte, which frombuffer rejects
+            if len(raw) % 2:
+                raw = raw[:-1]
+            if not raw:
+                break
             samples = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
             level = float(np.sqrt(np.mean(samples ** 2)))
 

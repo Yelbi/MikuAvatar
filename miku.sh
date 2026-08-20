@@ -1,0 +1,120 @@
+#!/bin/sh
+# Arranca a Miku en el escritorio.
+#
+# La primera vez compila una distribución con su propio Java dentro, que tarda un poco.
+# A partir de ahí arranca al instante, sin Gradle de por medio.
+#
+#   ./miku.sh              la arranca (en segundo plano)
+#   ./miku.sh --front      la arranca dejando la salida en la terminal
+#   ./miku.sh --rebuild    recompila y la arranca
+#   ./miku.sh --stop       la cierra
+#   ./miku.sh --check      prueba su cerebro sin abrirla
+#   ./miku.sh --status     dice si está corriendo y con qué voz
+set -e
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+cd "$HERE"
+
+# El toolchain vive en $HOME porque esta máquina no tiene sudo, y /tmp está montado noexec.
+export JAVA_HOME="${JAVA_HOME:-$HOME/.local/opt/jdk-21.0.12.1+1}"
+export TMPDIR="$HERE/.tmp"
+export PATH="$JAVA_HOME/bin:$PATH"
+mkdir -p "$TMPDIR"
+
+APP_DIR="$HERE/desktop/build/compose/binaries/main/app"
+CONFIG="$HOME/.config/miku-avatar/config.properties"
+
+launcher() {
+    # El nombre del binario depende del packageName, así que se busca en vez de fijarlo
+    find "$APP_DIR" -maxdepth 3 -type f -perm -u+x -path '*/bin/*' 2>/dev/null | head -1
+}
+
+running_pid() {
+    pgrep -f 'com.yelbi.miku.desktop.MainKt' 2>/dev/null | head -1
+    pgrep -f "$APP_DIR" 2>/dev/null | head -1
+}
+
+build() {
+    echo "Compilando a Miku (la primera vez tarda; luego arranca al instante)..."
+    ./gradlew :desktop:createDistributable --quiet
+}
+
+stop() {
+    PID="$(running_pid)"
+    if [ -z "$PID" ]; then
+        echo "No estaba corriendo."
+        return 0
+    fi
+    kill $PID 2>/dev/null || true
+    sleep 1
+    echo "Miku cerrada."
+}
+
+case "${1:-}" in
+    --stop)
+        stop
+        exit 0
+        ;;
+
+    --check)
+        ./gradlew :desktop:brainCheck --quiet ${2:+-Pargs="$2"}
+        exit 0
+        ;;
+
+    --status)
+        if [ -n "$(running_pid)" ]; then
+            echo "Miku está corriendo."
+        else
+            echo "Miku no está corriendo."
+        fi
+        [ -f "$CONFIG" ] && echo "Configuración: $CONFIG" || echo "Sin configuración: no podrá conversar."
+        [ -x "$HOME/.local/opt/piper/piper" ] && echo "Voz: piper" || echo "Voz: espeak-ng (robótica)"
+        [ -x "$HOME/.local/opt/miku-stt/bin/python" ] && echo "Micrófono: listo" || echo "Micrófono: falta ~/.local/opt/miku-stt"
+        exit 0
+        ;;
+
+    --rebuild)
+        stop
+        rm -rf "$APP_DIR"
+        build
+        ;;
+
+    --help|-h)
+        sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+        exit 0
+        ;;
+esac
+
+if [ -n "$(running_pid)" ]; then
+    echo "Miku ya está en pantalla. Usa ./miku.sh --stop para cerrarla."
+    exit 0
+fi
+
+BIN="$(launcher)"
+if [ -z "$BIN" ]; then
+    build
+    BIN="$(launcher)"
+fi
+
+if [ -z "$BIN" ]; then
+    echo "No se pudo construir el ejecutable. Prueba: ./gradlew :desktop:createDistributable" >&2
+    exit 1
+fi
+
+if [ ! -f "$CONFIG" ]; then
+    echo "Aviso: falta $CONFIG, así que no podrá conversar (sí caminará y hablará sola)."
+fi
+
+if [ "${1:-}" = "--front" ]; then
+    exec "$BIN"
+fi
+
+# Desligada de la terminal: es un acompañante, no un proceso que vigilar
+setsid "$BIN" >"$TMPDIR/miku.log" 2>&1 < /dev/null &
+sleep 1
+if [ -n "$(running_pid)" ]; then
+    echo "Miku está en pantalla. Clic derecho sobre ella para hablarle."
+else
+    echo "Arrancó y se cerró enseguida. Mira $TMPDIR/miku.log" >&2
+    exit 1
+fi

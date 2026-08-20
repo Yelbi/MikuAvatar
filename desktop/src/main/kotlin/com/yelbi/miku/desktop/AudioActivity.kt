@@ -36,7 +36,7 @@ class AudioActivity(private val cacheMillis: Long = 2_000) {
         val binary = pactl ?: return false
         return try {
             val process = ProcessBuilder(binary, "list", "sink-inputs")
-                .redirectErrorStream(false)
+                .redirectError(ProcessBuilder.Redirect.DISCARD)
                 .start()
             val output = process.inputStream.bufferedReader().readText()
             process.waitFor(3, TimeUnit.SECONDS)
