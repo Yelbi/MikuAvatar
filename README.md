@@ -10,7 +10,7 @@ the desktop; that project remains the reference for how the behaviours should fe
 
 | Module | What it is |
 | --- | --- |
-| `shared` | The behaviour engine. Plain Kotlin, no UI and no platform APIs, so both apps run the same character. |
+| `shared` | The behaviour engine that makes her move, plus her brain: the Ollama client, her personality and the conversation. Plain Kotlin, no UI. |
 | `desktop` | Compose for Desktop. A transparent, always-on-top, sprite-sized window that is moved around the screen. |
 | `androidApp` | An overlay `Service` that draws her over other apps, plus a one-screen activity to grant permissions. |
 
@@ -52,6 +52,44 @@ mush, so both renderers explicitly disable filtering.
 `sing_0` and `sing_1` are mouth-open frames, kept aside for talking and singing.
 
 The sprites are third-party artwork, so this repository is private.
+
+## Talking to her
+
+She is wired to a cloud model through Ollama. You can type to her, speak to her, show her a
+picture or hand her a document; she answers in character, in her speech bubble and out loud.
+
+* **Brain** — `MikuBrain` posts to `https://ollama.com/api/chat` with the conversation so far.
+  The default model is `gemma4:31b`, chosen because it is multimodal and answers in a couple of
+  seconds, which matters when the reply is spoken.
+* **Personality** — `Personality.kt`. She is written as Miku rather than as an assistant playing
+  her, and is told to keep answers to a sentence or two: they have to fit in a bubble a few
+  centimetres wide.
+* **Eyes** — images go to the model as base64 alongside the message.
+* **Reading** — documents are extracted to text first: `pdftotext` for PDFs, direct for
+  anything textual.
+* **Ears** — `scripts/listen.py` records one spoken turn and transcribes it with
+  faster-whisper, running in its own virtualenv at `~/.local/opt/miku-stt`. It starts recording
+  when you speak and stops after a short silence.
+
+### Credentials
+
+The Ollama key is **never** in this repository. It is read from `OLLAMA_API_KEY`, or from
+`~/.config/miku-avatar/config.properties`:
+
+```properties
+ollama.apiKey=...
+ollama.model=gemma4:31b
+```
+
+Without a key she still walks around and says her canned lines; she just cannot hold a
+conversation, and says so.
+
+Check the whole chain without launching her:
+
+```sh
+./gradlew :desktop:brainCheck                                  # one message
+./gradlew :desktop:brainCheck -Pargs="¿Qué ves?|/ruta/foto.png"  # with a picture
+```
 
 ## What the engine does
 

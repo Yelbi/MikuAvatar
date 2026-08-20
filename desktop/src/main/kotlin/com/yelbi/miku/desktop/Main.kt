@@ -31,14 +31,22 @@ import androidx.compose.ui.window.ApplicationScope
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import androidx.compose.runtime.rememberCoroutineScope
+import com.yelbi.miku.brain.BrainConfigLoader
+import com.yelbi.miku.brain.MIKU_GREETING
+import com.yelbi.miku.brain.Document
+import com.yelbi.miku.brain.MikuBrain
+import com.yelbi.miku.brain.Reply
 import com.yelbi.miku.core.AvatarEngine
 import com.yelbi.miku.core.Physics
 import com.yelbi.miku.core.Point
 import com.yelbi.miku.core.Sprite
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.isActive
 import java.awt.MenuItem
 import java.awt.PopupMenu
+import java.io.File
 import kotlin.coroutines.coroutineContext
 import kotlin.system.exitProcess
 
@@ -56,6 +64,63 @@ fun main() = application {
     val tileHeight = (Sprite.CELL_HEIGHT * scale).toInt()
     val windowState = rememberWindowState(size = DpSize(tileWidth.dp, tileHeight.dp))
     val voice = remember { Voice() }
+    val ears = remember { Ears() }
+    val brain = remember { BrainConfigLoader.load()?.let { MikuBrain(it) } }
+    val scope = rememberCoroutineScope()
+
+    var chatOpen by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var status by remember {
+        mutableStateOf(
+            if (brain == null) {
+                "Sin API key: pon ollama.apiKey en ~/.config/miku-avatar/config.properties"
+            } else {
+                "Lista para hablar"
+            },
+        )
+    }
+
+    /** Sends a turn to her brain and lets her answer out loud. */
+    fun talk(text: String, files: List<File>) {
+        val thinking = brain ?: run {
+            status = "No tengo cerebro conectado todavía"
+            return
+        }
+        val (images, documents) = DocumentReader.split(files)
+        busy = true
+        status = "Pensando..."
+        scope.launch {
+            val reply = thinking.ask(
+                text = text,
+                images = images.map { it.readBytes() },
+                documents = documents.map { Document(it.name, DocumentReader.read(it)) },
+            )
+            busy = false
+            when (reply) {
+                is Reply.Said -> {
+                    status = "Dijo algo"
+                    engine.say(reply.text)
+                }
+                is Reply.Failed -> status = "No pudo responder: ${reply.reason}"
+            }
+        }
+    }
+
+    /** Records one spoken turn and hands it straight to her. */
+    fun listen() {
+        busy = true
+        status = "Escuchando..."
+        scope.launch {
+            val heard = ears.listen()
+            busy = false
+            if (heard.isNullOrBlank()) {
+                status = "No te oí bien"
+            } else {
+                status = "Oí: \"$heard\""
+                talk(heard, emptyList())
+            }
+        }
+    }
 
     // What she is saying, mirrored into Compose state so the bubble can react to it
     var speech by remember { mutableStateOf<String?>(null) }
@@ -76,6 +141,13 @@ fun main() = application {
         // The AWT popup has to hang off a real component, so it is built once the window exists.
         val menu = remember {
             PopupMenu().apply {
+                add(MenuItem("Hablar con Miku").apply {
+                    addActionListener { chatOpen = true }
+                })
+                add(MenuItem("Escuchar por el micro").apply {
+                    addActionListener { listen() }
+                })
+                addSeparator()
                 add(MenuItem("Que diga algo").apply {
                     addActionListener { engine.say(SMALL_TALK.random()) }
                 })
@@ -89,8 +161,13 @@ fun main() = application {
         // The clock. Everything the avatar does is driven from here.
         LaunchedEffect(Unit) {
             var previousPointer = environment.pointer
+            var ticks = 0
             while (coroutineContext.isActive) {
                 engine.tick()
+
+                // Say hello once she has dropped in and found her feet
+                ticks++
+                if (ticks == TICKS_BEFORE_GREETING) engine.say(MIKU_GREETING)
 
                 val avatar = engine.avatar
                 frame = avatar.frame
@@ -158,6 +235,17 @@ fun main() = application {
     speech?.let { line ->
         SpeechBubble(line, speechAnchor, spriteHeight = tileHeight)
     }
+
+    if (chatOpen) {
+        ChatWindow(
+            onClose = { chatOpen = false },
+            onSend = ::talk,
+            onListen = ::listen,
+            listeningAvailable = ears.available,
+            status = status,
+            busy = busy,
+        )
+    }
 }
 
 /** A small always-on-top window holding one spoken line, floating above her head. */
@@ -208,3 +296,6 @@ private fun ApplicationScope.SpeechBubble(text: String, anchor: Point, spriteHei
 
 /** Pointer speed at the moment of release, in pixels per tick. */
 private var throwVelocity: Point = Point(0f, 0f)
+
+/** Long enough for her to fall in and land before she greets you. */
+private const val TICKS_BEFORE_GREETING = 75

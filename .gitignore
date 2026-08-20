@@ -14,3 +14,7 @@ local.properties
 *.iml
 
 *.log
+
+# Credentials never belong here; they live in ~/.config/miku-avatar/
+config.properties
+*.key

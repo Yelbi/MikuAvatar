@@ -1,0 +1,167 @@
+package com.yelbi.miku.brain
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.time.Duration
+import java.util.Base64
+
+/** Where the brain talks to, which model it uses, and how much of the conversation it keeps. */
+data class BrainConfig(
+    val apiKey: String,
+    val model: String = DEFAULT_MODEL,
+    val endpoint: String = DEFAULT_ENDPOINT,
+    val personality: String = MIKU_PERSONALITY,
+    /** How many past turns to send back. Older ones are dropped so requests stay small. */
+    val historyTurns: Int = 12,
+) {
+    companion object {
+        /** Multimodal and quick to answer, which matters when she replies out loud. */
+        const val DEFAULT_MODEL = "gemma4:31b"
+        const val DEFAULT_ENDPOINT = "https://ollama.com/api/chat"
+    }
+}
+
+/** A file she has been shown, already turned into text by the platform. */
+data class Document(val name: String, val text: String)
+
+/** What came back from a request: either something to say, or why nothing did. */
+sealed interface Reply {
+    data class Said(val text: String) : Reply
+    data class Failed(val reason: String) : Reply
+}
+
+@Serializable
+private data class WireMessage(
+    val role: String,
+    val content: String,
+    val images: List<String>? = null,
+)
+
+@Serializable
+private data class WireRequest(
+    val model: String,
+    val messages: List<WireMessage>,
+    val stream: Boolean = false,
+)
+
+@Serializable
+private data class WireResponse(
+    val message: WireMessage? = null,
+    val error: String? = null,
+    @SerialName("done") val done: Boolean = false,
+)
+
+/**
+ * Miku's conversational side: she remembers the conversation, can be shown pictures and
+ * documents, and answers in character.
+ *
+ * Kept separate from [com.yelbi.miku.core.AvatarEngine] on purpose — the engine is what makes
+ * her move and must never block, while this waits on the network. The platform layer joins the
+ * two by feeding a reply into `engine.say()`.
+ */
+class MikuBrain(
+    private val config: BrainConfig,
+    private val http: HttpClient = HttpClient.newBuilder()
+        .connectTimeout(Duration.ofSeconds(15))
+        .build(),
+) {
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+    /** The running conversation, oldest first, excluding the system prompt. */
+    private val history = mutableListOf<WireMessage>()
+
+    /**
+     * Sends [text] along with anything she is being shown, and returns what she says back.
+     *
+     * [images] are raw image bytes — PNG or JPEG — and [documents] are files already extracted
+     * to plain text by the caller, since PDF and friends are a platform concern.
+     */
+    suspend fun ask(
+        text: String,
+        images: List<ByteArray> = emptyList(),
+        documents: List<Document> = emptyList(),
+    ): Reply = withContext(Dispatchers.IO) {
+        val prompt = buildString {
+            documents.forEach { document ->
+                append("[Documento: ").append(document.name).append("]\n")
+                append(document.text.take(MAX_DOCUMENT_CHARACTERS))
+                if (document.text.length > MAX_DOCUMENT_CHARACTERS) append("\n[...recortado]")
+                append("\n\n")
+            }
+            append(text.ifBlank { if (images.isEmpty()) "" else "¿Qué te parece esto?" })
+        }
+
+        val outgoing = WireMessage(
+            role = "user",
+            content = prompt,
+            images = images.takeIf { it.isNotEmpty() }
+                ?.map { Base64.getEncoder().encodeToString(it) },
+        )
+
+        val body = WireRequest(
+            model = config.model,
+            messages = buildList {
+                add(WireMessage("system", config.personality))
+                addAll(history.takeLast(config.historyTurns * 2))
+                add(outgoing)
+            },
+        )
+
+        try {
+            val request = HttpRequest.newBuilder(URI.create(config.endpoint))
+                .timeout(Duration.ofSeconds(90))
+                .header("Authorization", "Bearer ${config.apiKey}")
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(json.encodeToString(WireRequest.serializer(), body)))
+                .build()
+
+            val response = http.send(request, HttpResponse.BodyHandlers.ofString())
+            if (response.statusCode() !in 200..299) {
+                return@withContext Reply.Failed(describe(response.statusCode(), response.body()))
+            }
+
+            val parsed = json.decodeFromString(WireResponse.serializer(), response.body())
+            parsed.error?.let { return@withContext Reply.Failed(it) }
+
+            val said = parsed.message?.content?.trim().orEmpty()
+            if (said.isEmpty()) {
+                return@withContext Reply.Failed("La respuesta llegó vacía")
+            }
+
+            // Only remember exchanges that worked, so a failure does not poison the thread.
+            // Images are dropped from history: resending them every turn would be wasteful.
+            history += outgoing.copy(images = null)
+            history += WireMessage("assistant", said)
+
+            Reply.Said(said)
+        } catch (e: Exception) {
+            Reply.Failed(e.message ?: e::class.simpleName ?: "Error desconocido")
+        }
+    }
+
+    /** Forgets the conversation so far. Her personality is unaffected. */
+    fun forget() = history.clear()
+
+    /** How many messages are being carried, counting both sides. */
+    val remembered: Int get() = history.size
+
+    private fun describe(status: Int, body: String): String = when (status) {
+        401, 403 -> "La API key de Ollama no es válida"
+        402 -> "Ese modelo necesita una suscripción de Ollama"
+        429 -> "Demasiadas peticiones seguidas, espera un momento"
+        in 500..599 -> "Ollama está teniendo problemas ($status)"
+        else -> "Ollama respondió $status: ${body.take(160)}"
+    }
+
+    private companion object {
+        /** Enough for a long article without blowing up the request. */
+        const val MAX_DOCUMENT_CHARACTERS = 12_000
+    }
+}
