@@ -57,7 +57,7 @@ class Falling : Behavior() {
     override val animation = startled
 
     override fun step(avatar: Avatar, environment: Environment, random: Random): Behavior? {
-        val screen = environment.screen
+        val area = environment.walkableArea()
         val scale = environment.spriteScale
 
         val vy = (avatar.velocity.y + Physics.GRAVITY * scale)
@@ -66,22 +66,23 @@ class Falling : Behavior() {
         var x = avatar.position.x + vx
         val y = avatar.position.y + vy
 
-        // Bounce off the sides rather than sliding off the screen
-        if (x < screen.left) {
-            x = screen.left.toFloat()
+        // Bounce off the sides rather than sliding off the screen. The limits are where her
+        // whole sprite still fits, not the raw screen edge.
+        if (x < area.minX) {
+            x = area.minX
             vx = -vx * Physics.BOUNCE_DAMPING
-        } else if (x > screen.right) {
-            x = screen.right.toFloat()
+        } else if (x > area.maxX) {
+            x = area.maxX
             vx = -vx * Physics.BOUNCE_DAMPING
         }
 
-        if (y >= screen.bottom) {
-            avatar.position = Point(x, screen.bottom.toFloat())
+        if (y >= area.maxY) {
+            avatar.position = Point(x, area.maxY)
             avatar.velocity = Point(0f, 0f)
             return Landing()
         }
 
-        avatar.position = Point(x, y)
+        avatar.position = Point(x, y.coerceAtLeast(area.minY))
         avatar.velocity = Point(vx, vy)
         return null
     }
@@ -156,16 +157,17 @@ class Walking(private val speed: Float, private val duration: Int) : Behavior() 
     override val animation = walkCycle
 
     override fun step(avatar: Avatar, environment: Environment, random: Random): Behavior? {
-        val screen = environment.screen
+        val area = environment.walkableArea()
         val step = speed * environment.spriteScale
         val direction = if (avatar.facing == Facing.LEFT) -1f else 1f
         var x = avatar.position.x + step * direction
 
-        if (x <= screen.left) {
-            x = screen.left.toFloat()
+        // Turn around while she is still fully visible, not once she is half off the edge
+        if (x <= area.minX) {
+            x = area.minX
             avatar.facing = Facing.RIGHT
-        } else if (x >= screen.right) {
-            x = screen.right.toFloat()
+        } else if (x >= area.maxX) {
+            x = area.maxX
             avatar.facing = Facing.LEFT
         }
         avatar.position = Point(x, avatar.position.y)
@@ -189,6 +191,8 @@ class Dragged : Behavior() {
 
     override fun step(avatar: Avatar, environment: Environment, random: Random): Behavior? {
         val hang = Sprite.CELL_HEIGHT * environment.spriteScale * Physics.DRAG_HANG_FRACTION
+        // The engine clamps the result, so dragging towards an edge slides her along it
+        // instead of carrying her off the screen.
         environment.pointer?.let { avatar.position = Point(it.x, it.y + hang) }
         // Only endDrag() ends this behaviour, so a lost pointer does not drop her
         return null

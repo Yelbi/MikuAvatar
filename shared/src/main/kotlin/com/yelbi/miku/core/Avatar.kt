@@ -1,5 +1,6 @@
 package com.yelbi.miku.core
 
+import kotlin.math.hypot
 import kotlin.random.Random
 
 /** What the platform tells the engine about the world outside it. */
@@ -63,6 +64,16 @@ object Physics {
     const val BOUNCE_DAMPING: Float = 0.35f
 
     /**
+     * How much of the pointer's speed becomes throw speed. A fast flick covers a lot of pixels
+     * per tick, and handing that straight to the avatar sends her across the screen, so only a
+     * fraction of it is passed on.
+     */
+    const val THROW_DAMPING: Float = 0.3f
+
+    /** An upper bound on throw speed, so even a violent flick stays readable. */
+    const val MAX_THROW_SPEED: Float = 4f
+
+    /**
      * How far below the pointer her feet hang while held, as a fraction of her height, so it
      * looks like the user has her by the hair rather than balanced on the cursor.
      */
@@ -87,6 +98,11 @@ class AvatarEngine(
         } else {
             avatar.setFrame(avatar.behavior.currentFrame(avatar.facing))
         }
+
+        // One place where every behaviour is kept on screen, so none of them can escape it —
+        // including Dragged, which otherwise follows the pointer straight off the edge.
+        val area = environment.walkableArea()
+        avatar.position = Point(area.clampX(avatar.position.x), area.clampY(avatar.position.y))
     }
 
     /** The user grabbed her. */
@@ -98,8 +114,23 @@ class AvatarEngine(
     /** The user let go, flinging her with [throwVelocity] screen pixels per tick. */
     fun endDrag(throwVelocity: Point) {
         avatar.held = false
-        avatar.velocity = throwVelocity
+        avatar.velocity = limitThrow(throwVelocity)
         avatar.switchTo(Falling())
+    }
+
+    /** Damps the pointer's speed and caps it, so a quick flick does not launch her off screen. */
+    private fun limitThrow(velocity: Point): Point {
+        val damped = Point(
+            velocity.x * Physics.THROW_DAMPING,
+            velocity.y * Physics.THROW_DAMPING,
+        )
+        val cap = Physics.MAX_THROW_SPEED * environment.spriteScale
+        val speed = hypot(damped.x, damped.y)
+        return if (speed <= cap || speed == 0f) {
+            damped
+        } else {
+            Point(damped.x / speed * cap, damped.y / speed * cap)
+        }
     }
 
     /** Send her to the pointer, as the "follow cursor" command does on desktop. */

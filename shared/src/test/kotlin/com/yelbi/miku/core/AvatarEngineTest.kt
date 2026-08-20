@@ -31,17 +31,56 @@ class AvatarEngineTest {
     }
 
     @Test
-    fun `never leaves the screen while going about its business`() {
+    fun `keeps her whole sprite on screen while going about her business`() {
         val engine = engine()
+        val scale = 4f
+        val half = Sprite.CELL_WIDTH * scale / 2f
+        val height = Sprite.CELL_HEIGHT * scale
+
         repeat(20_000) {
             engine.tick()
             val position = engine.avatar.position
             assertTrue(
-                position.x >= screen.left && position.x <= screen.right,
-                "wandered off horizontally to ${position.x}",
+                position.x - half >= screen.left && position.x + half <= screen.right,
+                "part of the sprite hung off the side at x=${position.x}",
             )
             assertTrue(position.y <= screen.bottom, "sank below the floor to ${position.y}")
+            assertTrue(position.y - height >= screen.top, "her head went off the top at y=${position.y}")
         }
+    }
+
+    @Test
+    fun `dragging past the edge slides her along it instead of off it`() {
+        val environment = FixedEnvironment(screen)
+        val engine = AvatarEngine(environment, Point(960f, screen.bottom.toFloat()), Random(3))
+        val half = Sprite.CELL_WIDTH * environment.spriteScale / 2f
+
+        engine.startDrag()
+        // Far outside the screen on both axes
+        environment.pointer = Point(-5000f, -5000f)
+        repeat(10) { engine.tick() }
+
+        assertTrue(
+            engine.avatar.position.x - half >= screen.left,
+            "dragged off the left edge to ${engine.avatar.position.x}",
+        )
+        assertTrue(
+            engine.avatar.position.y - Sprite.CELL_HEIGHT * environment.spriteScale >= screen.top,
+            "dragged off the top edge to ${engine.avatar.position.y}",
+        )
+    }
+
+    @Test
+    fun `a violent flick is damped instead of launching her`() {
+        val environment = FixedEnvironment(screen)
+        val engine = AvatarEngine(environment, Point(960f, 500f), Random(4))
+
+        engine.startDrag()
+        engine.endDrag(Point(900f, -900f))
+
+        val cap = Physics.MAX_THROW_SPEED * environment.spriteScale
+        val speed = kotlin.math.hypot(engine.avatar.velocity.x, engine.avatar.velocity.y)
+        assertTrue(speed <= cap + 0.01f, "throw speed $speed exceeded the cap of $cap")
     }
 
     @Test
