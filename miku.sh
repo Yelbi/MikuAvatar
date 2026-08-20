@@ -10,6 +10,8 @@
 #   ./miku.sh --stop       la cierra
 #   ./miku.sh --check      prueba su cerebro sin abrirla
 #   ./miku.sh --mic        prueba el micrófono y explica lo que oye
+#   ./miku.sh --mic-sources  enumera las fuentes de audio
+#   ./miku.sh --voice      lista o prueba voces:  --voice <nombre> [tono]
 #   ./miku.sh --status     dice si está corriendo y con qué voz
 set -e
 
@@ -54,6 +56,50 @@ stop() {
 case "${1:-}" in
     --stop)
         stop
+        exit 0
+        ;;
+
+    --voice)
+        VOICES="$HOME/.local/share/miku-voices"
+        PIPER="$HOME/.local/opt/piper/piper"
+        if [ -z "$2" ]; then
+            echo "Voces instaladas en $VOICES:"
+            for f in "$VOICES"/*.onnx; do
+                [ -f "$f" ] || continue
+                echo "  $(basename "$f" .onnx)"
+            done
+            echo
+            echo "Pruébala así:  ./miku.sh --voice es_AR-daniela-high 1.15"
+            echo "El segundo número es el tono: 1.0 normal, 1.15 más aguda, 0.9 más grave."
+            echo "Cuando te guste, ponla en $CONFIG:"
+            echo "  voice.model=$VOICES/<nombre>.onnx"
+            echo "  voice.pitch=<tono>"
+            exit 0
+        fi
+
+        MODEL="$VOICES/$2.onnx"
+        [ -f "$MODEL" ] || { echo "No existe $MODEL" >&2; exit 1; }
+        PITCH="${3:-1.0}"
+        OUT="$TMPDIR/miku-preview.wav"
+
+        printf 'Hola, soy Miku. ¿Te gusta cómo sueno con esta voz?\n' \
+            | "$PIPER" --model "$MODEL" --output_file "$OUT" 2>/dev/null
+
+        if [ "$PITCH" != "1.0" ] && command -v ffmpeg >/dev/null 2>&1; then
+            RATE=$(awk "BEGIN{printf \"%d\", 22050*$PITCH}")
+            TEMPO=$(awk "BEGIN{printf \"%.4f\", 1/$PITCH}")
+            ffmpeg -y -loglevel error -i "$OUT" \
+                -af "asetrate=$RATE,aresample=22050,atempo=$TEMPO" "$TMPDIR/miku-pitched.wav"
+            OUT="$TMPDIR/miku-pitched.wav"
+        fi
+
+        echo "Reproduciendo $2 con tono $PITCH..."
+        pw-play "$OUT" 2>/dev/null || paplay "$OUT" 2>/dev/null || aplay -q "$OUT" 2>/dev/null
+        exit 0
+        ;;
+
+    --mic-sources)
+        "$HOME/.local/opt/miku-stt/bin/python" "$HERE/scripts/listen.py" --list-sources
         exit 0
         ;;
 

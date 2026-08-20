@@ -29,8 +29,17 @@ CALIBRATION_CHUNKS = 5       # half a second of room tone
 PREROLL_CHUNKS = 3           # kept so the first syllable is not clipped
 
 # Never trust a calibration below this: a muted input measures as perfect silence,
-# and three times nothing is still nothing.
-MIN_THRESHOLD = 0.004
+# and a margin over nothing is still nothing.
+MIN_MARGIN = 0.012
+
+# No threshold above this, whatever the room measures. RMS cannot exceed 1.0, so a
+# multiplied threshold on an already-hot input lands somewhere speech can never reach —
+# which is exactly how a working microphone ends up looking deaf.
+MAX_THRESHOLD = 0.60
+
+# A room this loud is not a room. It is almost always a monitor (loopback) source
+# recording what the speakers are playing, or an input with the gain wide open.
+SUSPICIOUS_FLOOR = 0.10
 
 
 class MicrophoneError(RuntimeError):
@@ -103,11 +112,23 @@ def listen(device: str | None, silence_seconds: float, max_seconds: float,
         room.append(level(chunk))
 
     noise_floor = float(np.median(room))
-    threshold = max(noise_floor * 3.0, MIN_THRESHOLD)
+
+    # Add a margin to the floor rather than multiplying it. Multiplying works fine on a
+    # quiet input and is useless on a loud one: three times 0.28 is 0.84, and nothing a
+    # human says will ever get there.
+    margin = max(noise_floor * 0.6, MIN_MARGIN)
+    threshold = min(noise_floor + margin, MAX_THRESHOLD)
 
     if report:
         print(f"ruido de fondo: {noise_floor:.5f}", file=sys.stderr)
         print(f"umbral de voz:  {threshold:.5f}", file=sys.stderr)
+    if noise_floor > SUSPICIOUS_FLOOR:
+        print(
+            f"aviso: el nivel de reposo es altísimo ({noise_floor:.3f}). Casi seguro estás "
+            "grabando un monitor de la salida en vez del micrófono, o la ganancia de entrada "
+            "está al máximo. Mira 'listen.py --list-sources'.",
+            file=sys.stderr,
+        )
 
     preroll: collections.deque = collections.deque(maxlen=PREROLL_CHUNKS)
     collected: list[np.ndarray] = []
@@ -160,6 +181,28 @@ def transcribe(audio: np.ndarray, model_name: str, language: str) -> str:
     return " ".join(segment.text.strip() for segment in segments).strip()
 
 
+def list_sources() -> None:
+    """Prints the capture devices, marking the ones that are really outputs."""
+    if not shutil.which("pactl"):
+        print("Hace falta pactl para enumerar fuentes", file=sys.stderr)
+        return
+
+    listing = subprocess.run(["pactl", "list", "short", "sources"],
+                             capture_output=True, text=True).stdout
+    if not listing.strip():
+        print("No se encontró ninguna fuente de audio", file=sys.stderr)
+        return
+
+    print("Fuentes disponibles (pásalas con --device):", file=sys.stderr)
+    for line in listing.strip().splitlines():
+        parts = line.split()
+        if len(parts) < 2:
+            continue
+        name = parts[1]
+        kind = "SALIDA (monitor)" if name.endswith(".monitor") else "entrada"
+        print(f"  {kind:17s} {name}", file=sys.stderr)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--model", default="small", help="tamaño del modelo whisper")
@@ -170,7 +213,13 @@ def main() -> None:
     parser.add_argument("--max-seconds", type=float, default=20.0)
     parser.add_argument("--diagnose", action="store_true",
                         help="mide el micrófono y explica lo que ve, sin transcribir")
+    parser.add_argument("--list-sources", action="store_true",
+                        help="enumera las fuentes de audio disponibles")
     args = parser.parse_args()
+
+    if args.list_sources:
+        list_sources()
+        return
 
     try:
         print("escuchando...", file=sys.stderr)

@@ -43,6 +43,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var lastLine: TextView
     private lateinit var input: EditText
     private lateinit var overlayButton: Button
+    private lateinit var continuousButton: Button
     private lateinit var micButton: Button
     private lateinit var sendButton: Button
 
@@ -117,6 +118,9 @@ class MainActivity : ComponentActivity() {
         overlayButton = pill("Mostrar a Miku", Palette.SURFACE_HIGH, Palette.TEXT).apply {
             setOnClickListener { toggleOverlay() }
         }
+        continuousButton = pill("Conversación continua", Palette.SURFACE_HIGH, Palette.TEXT).apply {
+            setOnClickListener { toggleContinuous() }
+        }
 
         val buttons = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -137,8 +141,14 @@ class MainActivity : ComponentActivity() {
             addView(input, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             addView(spacer(dp(12)))
             addView(buttons, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(spacer(dp(10)))
+            addView(
+                heading("Toca a Miku en la pantalla para hablarle por voz.", 12f, Palette.TEXT_DIM),
+            )
             addView(spacer(dp(24)))
             addView(overlayButton, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(spacer(dp(10)))
+            addView(continuousButton, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
 
         setContentView(
@@ -266,6 +276,22 @@ class MainActivity : ComponentActivity() {
         refresh()
     }
 
+    /** Hands-free: after each answer she opens the microphone again by herself. */
+    private fun toggleContinuous() {
+        val now = !continuousEnabled()
+        OverlayService.setContinuous(this, now)
+        status.text = if (now) {
+            "Conversación continua activada. Habla cuando quieras."
+        } else {
+            "Conversación continua desactivada."
+        }
+        refresh()
+    }
+
+    private fun continuousEnabled(): Boolean =
+        getSharedPreferences(OverlayService.SETTINGS, MODE_PRIVATE)
+            .getBoolean(OverlayService.CONTINUOUS, false)
+
     override fun onResume() {
         super.onResume()
         refresh()
@@ -273,6 +299,11 @@ class MainActivity : ComponentActivity() {
 
     private fun refresh() {
         overlayButton.text = if (OverlayService.running) "Ocultar a Miku" else "Mostrar a Miku"
+        continuousButton.text = if (continuousEnabled()) {
+            "Conversación continua: activada"
+        } else {
+            "Conversación continua: desactivada"
+        }
         if (status.text.isNullOrBlank()) {
             status.text = when {
                 brain == null -> "Sin API key configurada"

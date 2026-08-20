@@ -13,7 +13,11 @@ import android.os.PowerManager
 import android.graphics.PixelFormat
 import android.media.AudioManager
 import android.os.Build
+import android.os.Bundle
 import android.os.IBinder
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.view.View
 import android.view.Gravity
@@ -21,6 +25,8 @@ import android.view.MotionEvent
 import android.view.WindowInsets
 import android.view.WindowManager
 import androidx.core.content.ContextCompat
+import com.yelbi.miku.brain.MikuBrain
+import com.yelbi.miku.brain.Reply
 import com.yelbi.miku.core.AvatarEngine
 import com.yelbi.miku.core.Bounds
 import com.yelbi.miku.core.Physics
@@ -36,6 +42,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import android.widget.Toast
 
 /**
  * Keeps the avatar on screen while the user is in other apps.
@@ -89,13 +96,31 @@ class OverlayService : Service() {
     private var previousTouch: Point? = null
     private var throwVelocity: Point = Point(0f, 0f)
 
+    /** Where and when the finger went down, so a tap can be told from a drag. */
+    private var touchDownAt: Long = 0
+    private var touchDownPoint: Point? = null
+
+    private var brain: MikuBrain? = null
+    private var recognizer: SpeechRecognizer? = null
+
+    /** True while a spoken turn is in flight, so taps do not stack up. */
+    private var conversing: Boolean = false
+
+    /** Keep listening after each answer, instead of waiting for another tap. */
+    private var continuous: Boolean = false
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // The chat screen hands her replies over this way rather than binding to the service
-        if (intent?.action == ACTION_SAY) {
-            intent.getStringExtra(EXTRA_TEXT)?.let { line ->
+        when (intent?.action) {
+            ACTION_SAY -> intent.getStringExtra(EXTRA_TEXT)?.let { line ->
                 if (::engine.isInitialized) engine.say(line)
+            }
+
+            ACTION_SET_CONTINUOUS -> {
+                continuous = intent.getBooleanExtra(EXTRA_ENABLED, false)
+                if (continuous && !conversing) listenAndReply()
             }
         }
         return START_STICKY
@@ -128,6 +153,10 @@ class OverlayService : Service() {
         }
 
         windowManager.addView(view, layout)
+
+        brain = runCatching { AndroidBrainConfig.load(this)?.let { MikuBrain(it) } }.getOrNull()
+        continuous = getSharedPreferences(SETTINGS, Context.MODE_PRIVATE)
+            .getBoolean(CONTINUOUS, false)
 
         awake = getSystemService(PowerManager::class.java)?.isInteractive ?: true
         ContextCompat.registerReceiver(
@@ -238,6 +267,8 @@ class OverlayService : Service() {
             MotionEvent.ACTION_DOWN -> {
                 environment.pointer = here
                 previousTouch = here
+                touchDownAt = System.currentTimeMillis()
+                touchDownPoint = here
                 throwVelocity = Point(0f, 0f)
                 engine.startDrag()
             }
@@ -252,8 +283,103 @@ class OverlayService : Service() {
                 engine.endDrag(throwVelocity)
                 environment.pointer = null
                 previousTouch = null
+
+                // A quick touch that went nowhere is a tap, and a tap means "talk to me"
+                if (action == MotionEvent.ACTION_UP && wasTap(here)) {
+                    listenAndReply()
+                }
+                touchDownPoint = null
             }
         }
+    }
+
+    private fun wasTap(releasedAt: Point): Boolean {
+        val start = touchDownPoint ?: return false
+        val held = System.currentTimeMillis() - touchDownAt
+        val moved = kotlin.math.hypot(releasedAt.x - start.x, releasedAt.y - start.y)
+        return held <= TAP_MILLIS && moved <= TAP_SLOP * scale
+    }
+
+    /**
+     * One spoken turn: listen, ask her brain, answer out loud. In continuous mode it starts
+     * the next turn by itself, so a conversation does not need a tap per sentence.
+     */
+    private fun listenAndReply() {
+        if (conversing) return
+
+        val thinking = brain ?: run {
+            toast("No tengo cerebro configurado todavía")
+            return
+        }
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            toast("Este móvil no tiene reconocimiento de voz")
+            return
+        }
+
+        conversing = true
+        recognizer?.destroy()
+        recognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
+            setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) = Unit
+                override fun onBeginningOfSpeech() = Unit
+                override fun onRmsChanged(rmsdB: Float) = Unit
+                override fun onBufferReceived(buffer: ByteArray?) = Unit
+                override fun onEndOfSpeech() = Unit
+                override fun onEvent(eventType: Int, params: Bundle?) = Unit
+                override fun onPartialResults(partialResults: Bundle?) = Unit
+
+                override fun onError(error: Int) {
+                    conversing = false
+                    // Silence just ends the conversation; anything else is worth saying
+                    if (error != SpeechRecognizer.ERROR_NO_MATCH &&
+                        error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+                    ) {
+                        toast("Micrófono: error $error")
+                    }
+                }
+
+                override fun onResults(results: Bundle?) {
+                    val heard = results
+                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull()
+                        .orEmpty()
+
+                    if (heard.isBlank()) {
+                        conversing = false
+                        return
+                    }
+
+                    scope.launch {
+                        when (val reply = thinking.ask(heard)) {
+                            is Reply.Said -> engine.say(reply.text)
+                            is Reply.Failed -> toast(reply.reason)
+                        }
+                        conversing = false
+
+                        // Wait for her to finish before opening the microphone again, or she
+                        // hears herself and answers her own sentence
+                        if (continuous) {
+                            delay(NEXT_TURN_DELAY_MS)
+                            listenAndReply()
+                        }
+                    }
+                }
+            })
+
+            startListening(
+                Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(
+                        RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                        RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
+                    )
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale("es", "ES").toLanguageTag())
+                },
+            )
+        }
+    }
+
+    private fun toast(message: String) {
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
     }
 
     /**
@@ -323,6 +449,8 @@ class OverlayService : Service() {
 
     override fun onDestroy() {
         running = false
+        recognizer?.destroy()
+        recognizer = null
         scope.cancel()
         runCatching { unregisterReceiver(screenWatcher) }
         voice?.stop()
@@ -347,7 +475,19 @@ class OverlayService : Service() {
 
         /** Tells a running overlay to speak a line. */
         const val ACTION_SAY = "com.yelbi.miku.SAY"
+        const val ACTION_SET_CONTINUOUS = "com.yelbi.miku.SET_CONTINUOUS"
         const val EXTRA_TEXT = "text"
+        const val EXTRA_ENABLED = "enabled"
+
+        const val SETTINGS = "miku"
+        const val CONTINUOUS = "continuous"
+
+        /** Longer than this, or further than TAP_SLOP, and it was a drag. */
+        private const val TAP_MILLIS = 250L
+        private const val TAP_SLOP = 12f
+
+        /** Long enough for her answer to finish playing before listening again. */
+        private const val NEXT_TURN_DELAY_MS = 1_200L
 
         private const val CHANNEL_ID = "miku-avatar"
         private const val NOTIFICATION_ID = 1
@@ -364,6 +504,20 @@ class OverlayService : Service() {
 
         fun stop(context: Context) {
             context.stopService(Intent(context, OverlayService::class.java))
+        }
+
+        /** Turns hands-free conversation on or off in a running overlay. */
+        fun setContinuous(context: Context, enabled: Boolean) {
+            context.getSharedPreferences(SETTINGS, Context.MODE_PRIVATE)
+                .edit().putBoolean(CONTINUOUS, enabled).apply()
+            if (running) {
+                context.startService(
+                    Intent(context, OverlayService::class.java).apply {
+                        action = ACTION_SET_CONTINUOUS
+                        putExtra(EXTRA_ENABLED, enabled)
+                    },
+                )
+            }
         }
 
         /** Asks the overlay, if it is running, to say [text] out loud. */

@@ -51,6 +51,13 @@ data class VoiceSettings(
     val model: File?,
     /** Piper's length scale: below 1 speaks faster, above 1 slower. */
     val speed: Double = 1.0,
+    /**
+     * How far to shift the finished audio in pitch. 1.0 leaves it alone; above 1 raises it.
+     *
+     * Piper's Spanish voices are all adults, and no amount of speed makes an adult sound like
+     * Miku. Shifting the pitch up afterwards is what actually changes who it sounds like.
+     */
+    val pitch: Double = 1.0,
 ) {
     val usesPiper: Boolean get() = piper != null && model != null
 
@@ -69,11 +76,13 @@ data class VoiceSettings(
             val model = properties.getProperty("voice.model")?.let(::File)
                 ?: File(home, ".local/share/miku-voices/$DEFAULT_MODEL")
             val speed = properties.getProperty("voice.speed")?.toDoubleOrNull() ?: 1.0
+            val pitch = properties.getProperty("voice.pitch")?.toDoubleOrNull() ?: 1.0
 
             return VoiceSettings(
                 piper = piper.takeIf { it.canExecute() },
                 model = model.takeIf { it.isFile },
                 speed = speed,
+                pitch = pitch.coerceIn(0.5, 2.0),
             )
         }
     }
@@ -93,6 +102,7 @@ class Voice(private val settings: VoiceSettings = VoiceSettings.load()) {
 
     private val espeak: String? = which("espeak-ng") ?: which("espeak")
     private val player: String? = which("pw-play") ?: which("paplay") ?: which("aplay")
+    private val ffmpeg: String? = which("ffmpeg")
 
     private var speaking: Process? = null
 
@@ -103,7 +113,12 @@ class Voice(private val settings: VoiceSettings = VoiceSettings.load()) {
 
     /** A short description of how she is speaking, for the settings display. */
     val description: String = when {
-        settings.usesPiper && player != null -> "piper (${settings.model?.nameWithoutExtension})"
+        settings.usesPiper && player != null -> buildString {
+            append("piper (")
+            append(settings.model?.nameWithoutExtension)
+            if (settings.pitch != 1.0) append(", tono ×%.2f".format(settings.pitch))
+            append(")")
+        }
         espeak != null -> "espeak-ng (robótica)"
         else -> "sin voz"
     }
@@ -159,7 +174,9 @@ class Voice(private val settings: VoiceSettings = VoiceSettings.load()) {
             return
         }
 
-        val play = ProcessBuilder(player!!, wav.absolutePath).redirectErrorStream(true).start()
+        val audible = shiftPitch(wav)
+
+        val play = ProcessBuilder(player!!, audible.absolutePath).redirectErrorStream(true).start()
         speaking = play
 
         // Read the output rather than discarding it: the last time this broke, the reason was a
@@ -172,7 +189,39 @@ class Voice(private val settings: VoiceSettings = VoiceSettings.load()) {
                     log.trim().takeLast(120).ifBlank { "código $exit" }
             }
             wav.delete()
+            if (audible != wav) audible.delete()
         }.apply { isDaemon = true }.start()
+    }
+
+    /**
+     * Raises the finished audio in pitch without changing how long it takes to say.
+     *
+     * `asetrate` speeds the samples up, which raises pitch and shortens the clip; `atempo`
+     * stretches it back out. Returns the original file when there is nothing to do.
+     */
+    private fun shiftPitch(wav: File): File {
+        val binary = ffmpeg ?: return wav
+        if (settings.pitch == 1.0) return wav
+
+        val shifted = File.createTempFile("miku-voice", ".wav")
+        val rate = (22_050 * settings.pitch).toInt()
+
+        val process = ProcessBuilder(
+            binary, "-y", "-loglevel", "error",
+            "-i", wav.absolutePath,
+            "-af", "asetrate=$rate,aresample=22050,atempo=${"%.4f".format(1.0 / settings.pitch)}",
+            shifted.absolutePath,
+        ).redirectErrorStream(true).start()
+
+        process.inputStream.bufferedReader().readText()
+        return if (process.waitFor(20, TimeUnit.SECONDS) && process.exitValue() == 0 &&
+            shifted.length() > 0
+        ) {
+            shifted
+        } else {
+            shifted.delete()
+            wav
+        }
     }
 
     private fun speakWithEspeak(text: String): Process =
