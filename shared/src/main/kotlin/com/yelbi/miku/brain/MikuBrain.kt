@@ -7,11 +7,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import java.net.URI
-import java.net.http.HttpClient
-import java.net.http.HttpRequest
-import java.net.http.HttpResponse
-import java.time.Duration
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.Base64
 
 /** Where the brain talks to, which model it uses, and how much of the conversation it keeps. */
@@ -68,12 +65,7 @@ private data class WireResponse(
  * her move and must never block, while this waits on the network. The platform layer joins the
  * two by feeding a reply into `engine.say()`.
  */
-class MikuBrain(
-    private val config: BrainConfig,
-    private val http: HttpClient = HttpClient.newBuilder()
-        .connectTimeout(Duration.ofSeconds(15))
-        .build(),
-) {
+class MikuBrain(private val config: BrainConfig) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
     /** The running conversation, oldest first, excluding the system prompt. */
@@ -128,19 +120,12 @@ class MikuBrain(
         )
 
         return try {
-            val request = HttpRequest.newBuilder(URI.create(config.endpoint))
-                .timeout(Duration.ofSeconds(90))
-                .header("Authorization", "Bearer ${config.apiKey}")
-                .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(json.encodeToString(WireRequest.serializer(), body)))
-                .build()
-
-            val response = http.send(request, HttpResponse.BodyHandlers.ofString())
-            if (response.statusCode() !in 200..299) {
-                return Reply.Failed(describe(response.statusCode(), response.body()))
+            val response = post(json.encodeToString(WireRequest.serializer(), body))
+            if (response.status !in 200..299) {
+                return Reply.Failed(describe(response.status, response.body))
             }
 
-            val parsed = json.decodeFromString(WireResponse.serializer(), response.body())
+            val parsed = json.decodeFromString(WireResponse.serializer(), response.body)
             parsed.error?.let { return Reply.Failed(it) }
 
             val said = parsed.message?.content?.trim().orEmpty()
@@ -152,6 +137,38 @@ class MikuBrain(
             Reply.Said(said)
         } catch (e: Exception) {
             Reply.Failed(e.message ?: e::class.simpleName ?: "Error desconocido")
+        }
+    }
+
+    private class Response(val status: Int, val body: String)
+
+    /**
+     * One POST, using [HttpURLConnection].
+     *
+     * Deliberately not `java.net.http.HttpClient`: that is Java SE only, and Android has never
+     * shipped it, so a brain built on it crashes the moment it is constructed on a phone.
+     * HttpURLConnection is ancient but present on both, which is what "shared" has to mean here.
+     */
+    private fun post(payload: String): Response {
+        val connection = (URL(config.endpoint).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = CONNECT_TIMEOUT_MS
+            readTimeout = READ_TIMEOUT_MS
+            doOutput = true
+            setRequestProperty("Authorization", "Bearer ${config.apiKey}")
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("Accept", "application/json")
+        }
+
+        return try {
+            connection.outputStream.use { it.write(payload.toByteArray()) }
+
+            val status = connection.responseCode
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            Response(status, body)
+        } finally {
+            connection.disconnect()
         }
     }
 
@@ -199,5 +216,8 @@ class MikuBrain(
     private companion object {
         /** Enough for a long article without blowing up the request. */
         const val MAX_DOCUMENT_CHARACTERS = 12_000
+
+        const val CONNECT_TIMEOUT_MS = 15_000
+        const val READ_TIMEOUT_MS = 90_000
     }
 }

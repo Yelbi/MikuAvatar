@@ -31,10 +31,10 @@ compose.desktop {
 
         nativeDistributions {
             // The packaged build ships a trimmed JRE built by jlink, which leaves out anything
-            // Compose does not itself reference. Her brain talks HTTPS, so the HTTP client and
-            // the elliptic-curve provider have to be asked for explicitly — without them the
-            // app dies on startup with ClassNotFoundException, but only when packaged.
-            modules("java.net.http", "jdk.crypto.ec", "java.naming")
+            // Compose does not itself reference. Her brain talks HTTPS, so the elliptic-curve
+            // provider has to be asked for explicitly or the handshake fails — and only in the
+            // packaged build, never under ./gradlew run.
+            modules("jdk.crypto.ec", "java.naming")
 
             packageName = "Miku"
             packageVersion = "1.0.0"

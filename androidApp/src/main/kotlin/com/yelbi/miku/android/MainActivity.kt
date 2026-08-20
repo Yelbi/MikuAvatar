@@ -53,7 +53,11 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         buildUi()
 
-        brain = AndroidBrainConfig.load(this)?.let { MikuBrain(it) }
+        // Never let a brain that will not start take the whole app with it: without one she
+        // still shows up on screen and walks around, which is most of the point of her.
+        brain = runCatching { AndroidBrainConfig.load(this)?.let { MikuBrain(it) } }
+            .onFailure { status.text = "No pude preparar su cerebro: ${it.message}" }
+            .getOrNull()
         requestNotificationPermission()
         refresh()
     }
