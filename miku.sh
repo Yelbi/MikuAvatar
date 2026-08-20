@@ -9,6 +9,7 @@
 #   ./miku.sh --rebuild    recompila y la arranca
 #   ./miku.sh --stop       la cierra
 #   ./miku.sh --check      prueba su cerebro sin abrirla
+#   ./miku.sh --mic        prueba el micrófono y explica lo que oye
 #   ./miku.sh --status     dice si está corriendo y con qué voz
 set -e
 
@@ -53,6 +54,17 @@ stop() {
 case "${1:-}" in
     --stop)
         stop
+        exit 0
+        ;;
+
+    --mic)
+        STT="$HOME/.local/opt/miku-stt/bin/python"
+        if [ ! -x "$STT" ]; then
+            echo "Falta el entorno de voz en $HOME/.local/opt/miku-stt" >&2
+            exit 1
+        fi
+        echo "Habla cuando veas 'escuchando...'"
+        "$STT" "$HERE/scripts/listen.py" --diagnose
         exit 0
         ;;
 
