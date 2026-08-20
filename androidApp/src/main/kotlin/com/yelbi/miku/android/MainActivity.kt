@@ -11,6 +11,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.text.InputType
+import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -60,6 +61,14 @@ class MainActivity : ComponentActivity() {
             .getOrNull()
         requestNotificationPermission()
         refresh()
+
+        // Text shared into the app, or handed over by a shortcut, goes straight to her
+        intent?.getStringExtra(Intent.EXTRA_TEXT)?.let(::send)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        intent.getStringExtra(Intent.EXTRA_TEXT)?.let(::send)
     }
 
     // ---------------------------------------------------------------- layout
@@ -172,7 +181,12 @@ class MainActivity : ComponentActivity() {
                     OverlayService.say(this@MainActivity, reply.text)
                 }
 
-                is Reply.Failed -> status.text = "No pudo responder: ${reply.reason}"
+                is Reply.Failed -> {
+                    // Also to logcat: the status line truncates, and this is the one thing
+                    // worth reading when she will not answer
+                    Log.w(TAG, "Ollama falló: ${reply.reason}")
+                    status.text = reply.reason
+                }
             }
             busy = false
         }
@@ -186,7 +200,8 @@ class MainActivity : ComponentActivity() {
             return
         }
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            status.text = "Este móvil no trae reconocimiento de voz"
+            status.text = "No hay servicio de reconocimiento de voz instalado"
+            Log.w(TAG, "SpeechRecognizer.isRecognitionAvailable = false")
             return
         }
 
@@ -287,6 +302,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private companion object {
+        const val TAG = "Miku"
         const val REQUEST_MICROPHONE = 2
         const val REQUEST_NOTIFICATIONS = 1
     }

@@ -67,6 +67,7 @@ fun ApplicationScope.ChatWindow(
     onClose: () -> Unit,
     onSend: (String, List<File>) -> Unit,
     onListen: () -> Unit,
+    onTestMicrophone: () -> Unit,
     listeningAvailable: Boolean,
     lastSaid: String?,
     status: String,
@@ -150,7 +151,19 @@ fun ApplicationScope.ChatWindow(
                     )
                 }
 
-                Text(status, color = TEXT_DIM, fontSize = 12.sp)
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(status, color = TEXT_DIM, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                    Box(
+                        Modifier.clickable(enabled = !busy, onClick = onTestMicrophone)
+                            .padding(start = 8.dp),
+                    ) {
+                        Text("probar micro", color = TEAL_DIM, fontSize = 12.sp)
+                    }
+                }
             }
         }
     }

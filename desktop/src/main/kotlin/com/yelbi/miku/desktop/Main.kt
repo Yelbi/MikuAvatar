@@ -113,6 +113,17 @@ fun main() = application {
         }
     }
 
+    /** Measures the microphone and reports what it found, without involving her. */
+    fun testMicrophone() {
+        busy = true
+        status = "Midiendo el micrófono, habla ahora..."
+        scope.launch {
+            val report = ears.diagnose()
+            busy = false
+            status = report
+        }
+    }
+
     /** Records one spoken turn and hands it straight to her. */
     fun listen() {
         busy = true
@@ -266,6 +277,7 @@ fun main() = application {
             onClose = { chatOpen = false },
             onSend = ::talk,
             onListen = ::listen,
+            onTestMicrophone = ::testMicrophone,
             listeningAvailable = ears.available,
             status = status,
             busy = busy,

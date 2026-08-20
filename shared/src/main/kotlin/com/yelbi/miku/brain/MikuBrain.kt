@@ -158,6 +158,9 @@ class MikuBrain(private val config: BrainConfig) {
             setRequestProperty("Authorization", "Bearer ${config.apiKey}")
             setRequestProperty("Content-Type", "application/json")
             setRequestProperty("Accept", "application/json")
+            // Ollama's edge answers Android's default "Dalvik/..." agent with a flat HTML 403,
+            // long before the key is ever looked at. Any honest agent gets through.
+            setRequestProperty("User-Agent", USER_AGENT)
         }
 
         return try {
@@ -205,17 +208,50 @@ class MikuBrain(private val config: BrainConfig) {
     /** How many messages are being carried, counting both sides. */
     val remembered: Int get() = history.size
 
-    private fun describe(status: Int, body: String): String = when (status) {
-        401, 403 -> "La API key de Ollama no es válida"
-        402 -> "Ese modelo necesita una suscripción de Ollama"
-        429 -> "Demasiadas peticiones seguidas, espera un momento"
-        in 500..599 -> "Ollama está teniendo problemas ($status)"
-        else -> "Ollama respondió $status: ${body.take(160)}"
+    /**
+     * Turns a failed response into something worth reading.
+     *
+     * The server's own words are always appended: a plain "the key is invalid" has been wrong
+     * often enough that hiding the detail costs more than the tidiness is worth.
+     */
+    private fun describe(status: Int, body: String): String {
+        // An HTML body means something in front of Ollama answered, not Ollama itself, so
+        // blaming the key would send anyone reading this down the wrong path
+        val blockedAtTheEdge = body.trimStart().startsWith("<")
+
+        val headline = when {
+            status == 403 && blockedAtTheEdge -> "La petición fue bloqueada antes de llegar a Ollama"
+            else -> when (status) {
+                401, 403 -> "Ollama rechazó la API key"
+            402 -> "Ese modelo necesita una suscripción de Ollama"
+                404 -> "Ese modelo no existe en Ollama"
+                429 -> "Demasiadas peticiones seguidas, espera un momento"
+                in 500..599 -> "Ollama está teniendo problemas"
+                else -> "Ollama respondió $status"
+            }
+        }
+
+        val detail = if (blockedAtTheEdge) {
+            null
+        } else {
+            runCatching {
+                json.decodeFromString(WireResponse.serializer(), body).error
+            }.getOrNull() ?: body.trim().takeIf { it.isNotEmpty() }
+        }
+
+        return if (detail.isNullOrBlank()) {
+            "$headline ($status)"
+        } else {
+            "$headline ($status): ${detail.take(180)}"
+        }
     }
 
     private companion object {
         /** Enough for a long article without blowing up the request. */
         const val MAX_DOCUMENT_CHARACTERS = 12_000
+
+        /** Anything but the platform default; see the note where this is set. */
+        const val USER_AGENT = "MikuAvatar/1.0"
 
         const val CONNECT_TIMEOUT_MS = 15_000
         const val READ_TIMEOUT_MS = 90_000

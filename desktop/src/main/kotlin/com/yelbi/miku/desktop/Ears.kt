@@ -62,6 +62,32 @@ class Ears(
         }
     }
 
+    /**
+     * Measures the microphone and returns the script's verdict, without transcribing.
+     *
+     * Exists because "el micrófono no funciona" covers a muted input, a microphone too quiet
+     * for the threshold and a missing audio server, and the numbers tell them apart.
+     */
+    suspend fun diagnose(): String = withContext(Dispatchers.IO) {
+        if (!available) return@withContext "Falta el entorno de voz en ${python.parentFile?.parent}"
+
+        try {
+            val process = ProcessBuilder(python.absolutePath, script.absolutePath, "--diagnose")
+                .start()
+            process.inputStream.bufferedReader().readText()
+            val report = process.errorStream.bufferedReader().readText().trim()
+            process.waitFor(MAX_WAIT_SECONDS, TimeUnit.SECONDS)
+
+            report.lineSequence()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() && it != "escuchando..." }
+                .joinToString("  ·  ")
+                .ifBlank { "El micrófono no dijo nada" }
+        } catch (e: Exception) {
+            e.message ?: "No se pudo probar el micrófono"
+        }
+    }
+
     /** The script's last line of stderr is the useful one; the rest is library noise. */
     private fun summarise(log: String): String? =
         log.lineSequence()
