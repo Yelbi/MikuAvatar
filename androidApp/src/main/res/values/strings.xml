@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Miku</string>
+    <string name="grant_permission">Conceder permiso para mostrarse sobre otras apps</string>
+    <string name="start">Mostrar a Miku</string>
+    <string name="stop">Ocultar a Miku</string>
+    <string name="notification_channel">Avatar</string>
+    <string name="notification_text">Miku está en pantalla</string>
+</resources>

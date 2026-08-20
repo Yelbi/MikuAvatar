@@ -1,0 +1,16 @@
+# Gradle
+.gradle/
+build/
+.kotlin/
+
+# Local machine paths — points at this machine's Android SDK
+local.properties
+
+# Scratch space; TMPDIR points here because /tmp is noexec
+.tmp/
+
+# IDE
+.idea/
+*.iml
+
+*.log

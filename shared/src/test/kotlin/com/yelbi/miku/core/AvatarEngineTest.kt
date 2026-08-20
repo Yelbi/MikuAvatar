@@ -1,0 +1,102 @@
+package com.yelbi.miku.core
+
+import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+class AvatarEngineTest {
+
+    private val screen = Bounds(left = 0, top = 0, right = 1920, bottom = 1080)
+
+    private class FixedEnvironment(
+        override val screen: Bounds,
+        override var pointer: Point? = null,
+        override val spriteScale: Float = 4f,
+    ) : Environment
+
+    private fun engine(seed: Int = 1) = AvatarEngine(
+        FixedEnvironment(screen),
+        Point(960f, 0f),
+        Random(seed),
+    )
+
+    @Test
+    fun `falls to the floor and settles there`() {
+        val engine = engine()
+        repeat(300) { engine.tick() }
+
+        assertEquals(screen.bottom.toFloat(), engine.avatar.position.y)
+        assertTrue(engine.avatar.behavior !is Falling, "should have stopped falling")
+    }
+
+    @Test
+    fun `never leaves the screen while going about its business`() {
+        val engine = engine()
+        repeat(20_000) {
+            engine.tick()
+            val position = engine.avatar.position
+            assertTrue(
+                position.x >= screen.left && position.x <= screen.right,
+                "wandered off horizontally to ${position.x}",
+            )
+            assertTrue(position.y <= screen.bottom, "sank below the floor to ${position.y}")
+        }
+    }
+
+    @Test
+    fun `walking uses the artwork for the direction it is going`() {
+        val environment = FixedEnvironment(screen)
+        val avatar = Avatar(Point(960f, screen.bottom.toFloat()))
+        val walking = Walking(Physics.WALK_SPEED, duration = 500)
+
+        avatar.facing = Facing.LEFT
+        assertTrue(
+            walking.currentFrame(Facing.LEFT).sprite.file.contains("left"),
+            "walking left should use the left-facing frames",
+        )
+        assertTrue(
+            walking.currentFrame(Facing.RIGHT).sprite.file.contains("right"),
+            "walking right should use the right-facing frames",
+        )
+    }
+
+    @Test
+    fun `turns around instead of walking off the edge`() {
+        val environment = FixedEnvironment(screen)
+        val avatar = Avatar(Point(screen.left + 2f, screen.bottom.toFloat()))
+        avatar.facing = Facing.LEFT
+        val walking = Walking(Physics.RUN_SPEED, duration = 500)
+
+        repeat(10) { walking.advance(avatar, environment, Random(0)) }
+
+        assertEquals(Facing.RIGHT, avatar.facing, "should have turned around at the left edge")
+        assertTrue(avatar.position.x >= screen.left)
+    }
+
+    @Test
+    fun `dragging follows the pointer and releasing throws`() {
+        val environment = FixedEnvironment(screen)
+        val engine = AvatarEngine(environment, Point(960f, screen.bottom.toFloat()), Random(2))
+
+        environment.pointer = Point(300f, 400f)
+        engine.startDrag()
+        engine.tick()
+
+        val hang = Sprite.CELL_HEIGHT * environment.spriteScale * Physics.DRAG_HANG_FRACTION
+        assertTrue(engine.avatar.held)
+        assertEquals(300f, engine.avatar.position.x)
+        assertEquals(400f + hang, engine.avatar.position.y)
+
+        engine.endDrag(Point(12f, -4f))
+        assertTrue(!engine.avatar.held)
+        assertTrue(engine.avatar.behavior is Falling, "a thrown avatar should be falling")
+    }
+
+    @Test
+    fun `every sprite the engine can ask for has a distinct file`() {
+        val files = Sprite.entries.map { it.file }
+        assertEquals(files.size, files.toSet().size, "two sprites share a file name")
+        assertEquals(32, files.size)
+    }
+}

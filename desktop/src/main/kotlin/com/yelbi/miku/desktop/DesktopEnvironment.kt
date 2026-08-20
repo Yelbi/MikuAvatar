@@ -1,0 +1,37 @@
+package com.yelbi.miku.desktop
+
+import com.yelbi.miku.core.Bounds
+import com.yelbi.miku.core.Environment
+import com.yelbi.miku.core.Point
+import java.awt.GraphicsEnvironment
+import java.awt.MouseInfo
+import java.awt.Toolkit
+
+/**
+ * Screen and pointer information for the machine this is running on.
+ *
+ * The walkable area is the screen minus whatever the desktop reserves for panels and docks, so
+ * the avatar stands on top of a taskbar instead of behind it.
+ */
+class DesktopEnvironment : Environment {
+
+    override val screen: Bounds
+        get() {
+            val config = GraphicsEnvironment.getLocalGraphicsEnvironment()
+                .defaultScreenDevice.defaultConfiguration
+            val rect = config.bounds
+            val insets = Toolkit.getDefaultToolkit().getScreenInsets(config)
+            return Bounds(
+                left = rect.x + insets.left,
+                top = rect.y + insets.top,
+                right = rect.x + rect.width - insets.right,
+                bottom = rect.y + rect.height - insets.bottom,
+            )
+        }
+
+    override val pointer: Point?
+        get() = MouseInfo.getPointerInfo()?.location?.let { Point(it.x.toFloat(), it.y.toFloat()) }
+
+    /** The art is 32x36 pixel art, so it is blown up by a whole number to stay crisp. */
+    override val spriteScale: Float = 4f
+}

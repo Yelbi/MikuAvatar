@@ -1,0 +1,241 @@
+package com.yelbi.miku.core
+
+import kotlin.math.abs
+import kotlin.math.sign
+import kotlin.random.Random
+
+/**
+ * One thing the avatar is currently doing. A behaviour owns an animation and decides, tick by
+ * tick, whether to hand over to another behaviour.
+ */
+sealed class Behavior {
+    protected var age: Int = 0
+
+    protected abstract val animation: Animation
+
+    fun currentFrame(facing: Facing): Frame = animation.frameAt(age, facing)
+
+    /** Advances one tick and returns the behaviour to switch to, or null to carry on. */
+    fun advance(avatar: Avatar, environment: Environment, random: Random): Behavior? {
+        val next = step(avatar, environment, random)
+        age++
+        return next
+    }
+
+    protected abstract fun step(avatar: Avatar, environment: Environment, random: Random): Behavior?
+}
+
+// ---------------------------------------------------------------------------
+// Shared animations
+// ---------------------------------------------------------------------------
+
+private fun frames(vararg sprites: Sprite, hold: Int) = sprites.map { Frame(it, hold) }
+
+/** The four-step walk cycle, with its own artwork for each direction. */
+private val walkCycle = Animation(
+    left = frames(Sprite.WALK_LEFT_0, Sprite.WALK_LEFT_1, Sprite.WALK_LEFT_2, Sprite.WALK_LEFT_3, hold = 5),
+    right = frames(Sprite.WALK_RIGHT_0, Sprite.WALK_RIGHT_1, Sprite.WALK_RIGHT_2, Sprite.WALK_RIGHT_3, hold = 5),
+)
+
+/** Standing still is the first frame of the walk cycle, which is drawn as a neutral pose. */
+private val idlePose = Animation(
+    left = listOf(Frame(Sprite.WALK_LEFT_0)),
+    right = listOf(Frame(Sprite.WALK_RIGHT_0)),
+)
+
+/** Startled, facing the user. Used whenever she is not in control of where she is going. */
+private val startled = Animation(
+    frames(Sprite.SURPRISE_FRONT_0, Sprite.SURPRISE_FRONT_1, Sprite.SURPRISE_FRONT_2, hold = 4),
+)
+
+// ---------------------------------------------------------------------------
+// Falling and landing
+// ---------------------------------------------------------------------------
+
+/** Gravity, until she reaches the floor. Also used for being thrown, via [Avatar.velocity]. */
+class Falling : Behavior() {
+    override val animation = startled
+
+    override fun step(avatar: Avatar, environment: Environment, random: Random): Behavior? {
+        val screen = environment.screen
+        val scale = environment.spriteScale
+
+        val vy = (avatar.velocity.y + Physics.GRAVITY * scale)
+            .coerceAtMost(Physics.TERMINAL_SPEED * scale)
+        var vx = avatar.velocity.x
+        var x = avatar.position.x + vx
+        val y = avatar.position.y + vy
+
+        // Bounce off the sides rather than sliding off the screen
+        if (x < screen.left) {
+            x = screen.left.toFloat()
+            vx = -vx * Physics.BOUNCE_DAMPING
+        } else if (x > screen.right) {
+            x = screen.right.toFloat()
+            vx = -vx * Physics.BOUNCE_DAMPING
+        }
+
+        if (y >= screen.bottom) {
+            avatar.position = Point(x, screen.bottom.toFloat())
+            avatar.velocity = Point(0f, 0f)
+            return Landing()
+        }
+
+        avatar.position = Point(x, y)
+        avatar.velocity = Point(vx, vy)
+        return null
+    }
+}
+
+/** A moment of shock on hitting the floor, before she carries on. */
+class Landing : Behavior() {
+    override val animation = Animation(
+        frames(Sprite.SURPRISE_FRONT_1, Sprite.SURPRISE_FRONT_2, Sprite.SURPRISE_FRONT_0, hold = 6),
+        loop = false,
+    )
+
+    override fun step(avatar: Avatar, environment: Environment, random: Random): Behavior? =
+        if (animation.isFinished(age)) pickIdle(random) else null
+}
+
+// ---------------------------------------------------------------------------
+// Resting
+// ---------------------------------------------------------------------------
+
+/** Standing still for a while, then deciding what to do next. */
+class Standing(private val duration: Int) : Behavior() {
+    override val animation = idlePose
+
+    override fun step(avatar: Avatar, environment: Environment, random: Random): Behavior? =
+        if (age >= duration) pickIdle(random) else null
+
+    companion object {
+        fun random(random: Random) = Standing(random.nextInt(25, 100))
+    }
+}
+
+/** Sitting down facing the user, cycling through her expressions. */
+class Sitting(private val duration: Int) : Behavior() {
+    override val animation = Animation(
+        listOf(
+            Frame(Sprite.SIT_0, holdTicks = 45),
+            Frame(Sprite.SIT_1, holdTicks = 30),
+            Frame(Sprite.SIT_2, holdTicks = 30),
+            Frame(Sprite.SIT_3, holdTicks = 45),
+        ),
+    )
+
+    override fun step(avatar: Avatar, environment: Environment, random: Random): Behavior? =
+        if (age >= duration) pickIdle(random) else null
+
+    companion object {
+        fun random(random: Random) = Sitting(random.nextInt(150, 400))
+    }
+}
+
+/** A short flourish with her arms up, to break up standing around. */
+class Cheering(private val duration: Int) : Behavior() {
+    override val animation = Animation(
+        frames(Sprite.CHEER_FRONT_0, Sprite.CHEER_FRONT_1, Sprite.CHEER_FRONT_2, Sprite.CHEER_FRONT_3, hold = 8),
+    )
+
+    override fun step(avatar: Avatar, environment: Environment, random: Random): Behavior? =
+        if (age >= duration) pickIdle(random) else null
+
+    companion object {
+        fun random(random: Random) = Cheering(random.nextInt(60, 140))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Walking
+// ---------------------------------------------------------------------------
+
+/** Walking or running along the floor, turning around at the screen edges. */
+class Walking(private val speed: Float, private val duration: Int) : Behavior() {
+    override val animation = walkCycle
+
+    override fun step(avatar: Avatar, environment: Environment, random: Random): Behavior? {
+        val screen = environment.screen
+        val step = speed * environment.spriteScale
+        val direction = if (avatar.facing == Facing.LEFT) -1f else 1f
+        var x = avatar.position.x + step * direction
+
+        if (x <= screen.left) {
+            x = screen.left.toFloat()
+            avatar.facing = Facing.RIGHT
+        } else if (x >= screen.right) {
+            x = screen.right.toFloat()
+            avatar.facing = Facing.LEFT
+        }
+        avatar.position = Point(x, avatar.position.y)
+
+        return if (age >= duration) pickIdle(random) else null
+    }
+
+    companion object {
+        fun randomWalk(random: Random) = Walking(Physics.WALK_SPEED, random.nextInt(80, 250))
+        fun randomRun(random: Random) = Walking(Physics.RUN_SPEED, random.nextInt(40, 120))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Reacting to the user
+// ---------------------------------------------------------------------------
+
+/** Held by the pointer: she dangles from wherever the user grabbed her, looking startled. */
+class Dragged : Behavior() {
+    override val animation = startled
+
+    override fun step(avatar: Avatar, environment: Environment, random: Random): Behavior? {
+        val hang = Sprite.CELL_HEIGHT * environment.spriteScale * Physics.DRAG_HANG_FRACTION
+        environment.pointer?.let { avatar.position = Point(it.x, it.y + hang) }
+        // Only endDrag() ends this behaviour, so a lost pointer does not drop her
+        return null
+    }
+}
+
+/** Walks over to the pointer, then sits down and watches it. */
+class ChasePointer : Behavior() {
+    override val animation = walkCycle
+
+    override fun step(avatar: Avatar, environment: Environment, random: Random): Behavior? {
+        val target = environment.pointer ?: return Standing.random(random)
+        val step = Physics.RUN_SPEED * environment.spriteScale
+        val dx = target.x - avatar.position.x
+
+        if (abs(dx) < step) {
+            return Sitting.random(random)
+        }
+        avatar.facing = if (dx < 0) Facing.LEFT else Facing.RIGHT
+        avatar.position = Point(avatar.position.x + step * sign(dx), avatar.position.y)
+
+        // Give up if she cannot get there in a reasonable time
+        return if (age > 600) Standing.random(random) else null
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Choosing what to do next
+// ---------------------------------------------------------------------------
+
+/**
+ * Picks the next idle behaviour, weighted the way Shimeji's Frequency attribute works: a
+ * higher weight is drawn more often, and the weights need not add up to anything in particular.
+ */
+internal fun pickIdle(random: Random): Behavior {
+    val choices = listOf<Pair<Int, (Random) -> Behavior>>(
+        32 to { r -> Walking.randomWalk(r) },
+        14 to { r -> Walking.randomRun(r) },
+        18 to { r -> Standing.random(r) },
+        26 to { r -> Sitting.random(r) },
+        10 to { r -> Cheering.random(r) },
+    )
+    val total = choices.sumOf { it.first }
+    var roll = random.nextInt(total)
+    for ((weight, make) in choices) {
+        roll -= weight
+        if (roll < 0) return make(random)
+    }
+    return Standing.random(random)
+}
