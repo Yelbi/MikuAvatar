@@ -26,6 +26,7 @@ import android.view.WindowInsets
 import android.view.WindowManager
 import androidx.core.content.ContextCompat
 import com.yelbi.miku.brain.MikuBrain
+import com.yelbi.miku.brain.spokenForm
 import com.yelbi.miku.brain.Reply
 import com.yelbi.miku.core.AvatarEngine
 import com.yelbi.miku.core.Bounds
@@ -252,7 +253,8 @@ class OverlayService : Service() {
                 lastSpeech = line
                 // Stay quiet over music or a video; the bubble still shows what she said
                 if (line != null && voiceReady && !environment.otherAudioPlaying) {
-                    voice?.speak(line, TextToSpeech.QUEUE_FLUSH, null, "miku")
+                    // The bubble keeps the emoji; reading them aloud ruins the sentence
+                    voice?.speak(spokenForm(line), TextToSpeech.QUEUE_FLUSH, null, "miku")
                 }
             }
             updateBubble(line, avatar.position.x, avatar.position.y)
@@ -396,11 +398,14 @@ class OverlayService : Service() {
             val insets = metrics.windowInsets.getInsetsIgnoringVisibility(
                 WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout(),
             )
+            // A little above the navigation bar rather than resting on it: sitting exactly on
+            // the inset still puts her feet among the buttons on a gesture-navigation phone.
+            val lift = (LIFT_ABOVE_NAVIGATION_DP * resources.displayMetrics.density).toInt()
             return Bounds(
                 left = frame.left + insets.left,
                 top = frame.top + insets.top,
                 right = frame.right - insets.right,
-                bottom = frame.bottom - insets.bottom,
+                bottom = frame.bottom - insets.bottom - lift,
             )
         }
 
@@ -497,6 +502,9 @@ class OverlayService : Service() {
 
         /** How often to check back while the screen is off. */
         private const val SLEEPING_POLL_MS = 1_000L
+
+        /** Clearance between her feet and the navigation bar, in dp. */
+        private const val LIFT_ABOVE_NAVIGATION_DP = 28
 
         fun start(context: Context) {
             context.startForegroundService(Intent(context, OverlayService::class.java))

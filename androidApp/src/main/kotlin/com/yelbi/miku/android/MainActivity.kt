@@ -22,6 +22,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.yelbi.miku.brain.Document
@@ -46,6 +47,19 @@ class MainActivity : ComponentActivity() {
     private lateinit var continuousButton: Button
     private lateinit var micButton: Button
     private lateinit var sendButton: Button
+
+    private lateinit var attachButton: Button
+    private lateinit var attachmentLine: TextView
+
+    private val pending = mutableListOf<Attachment>()
+
+    private val picker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        uris.forEach { uri ->
+            runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            pending += Attachments.read(this, uri)
+        }
+        refreshAttachments()
+    }
 
     private var brain: MikuBrain? = null
     private var recognizer: SpeechRecognizer? = null
@@ -109,6 +123,13 @@ class MainActivity : ComponentActivity() {
             setPadding(dp(14), dp(12), dp(14), dp(12))
         }
 
+        attachmentLine = heading("", 12f, Palette.TEAL)
+        attachButton = pill("Adjuntar", Palette.SURFACE_HIGH, Palette.TEXT).apply {
+            setOnClickListener {
+                picker.launch(arrayOf("image/*", "application/pdf", "text/*"))
+            }
+        }
+
         micButton = pill("Hablar", Palette.PINK, android.graphics.Color.WHITE).apply {
             setOnClickListener { listen() }
         }
@@ -124,6 +145,8 @@ class MainActivity : ComponentActivity() {
 
         val buttons = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
+            addView(attachButton, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(View(this@MainActivity), LinearLayout.LayoutParams(dp(10), 1))
             addView(micButton, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
             addView(View(this@MainActivity), LinearLayout.LayoutParams(dp(10), 1))
             addView(sendButton, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
@@ -139,7 +162,9 @@ class MainActivity : ComponentActivity() {
             addView(lastLine, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             addView(spacer(dp(16)))
             addView(input, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-            addView(spacer(dp(12)))
+            addView(spacer(dp(8)))
+            addView(attachmentLine, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(spacer(dp(8)))
             addView(buttons, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             addView(spacer(dp(10)))
             addView(
@@ -165,9 +190,18 @@ class MainActivity : ComponentActivity() {
 
     // ---------------------------------------------------------------- talking
 
+    private fun refreshAttachments() {
+        attachmentLine.text = if (pending.isEmpty()) {
+            ""
+        } else {
+            "Le enseñas: " + pending.joinToString { it.name }
+        }
+    }
+
     private fun send(text: String) {
         val line = text.trim()
-        if (line.isEmpty() || busy) return
+        if (busy) return
+        if (line.isEmpty() && pending.isEmpty()) return
 
         val thinking = brain ?: run {
             status.text = "Sin API key. Ponla en ${AndroidBrainConfig.configFile(this).name}"
@@ -178,8 +212,13 @@ class MainActivity : ComponentActivity() {
         status.text = "Pensando…"
         input.setText("")
 
+        val images = pending.flatMap { it.images }
+        val documents = pending.mapNotNull { it.document }
+        pending.clear()
+        refreshAttachments()
+
         lifecycleScope.launch {
-            when (val reply = thinking.ask(line, emptyList(), emptyList<Document>())) {
+            when (val reply = thinking.ask(line, images, documents)) {
                 is Reply.Said -> {
                     lastLine.text = reply.text
                     lastLine.setTextColor(Palette.TEXT)

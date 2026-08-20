@@ -12,6 +12,8 @@
 #   ./miku.sh --mic        prueba el micrófono y explica lo que oye
 #   ./miku.sh --mic-sources  enumera las fuentes de audio
 #   ./miku.sh --voice      lista o prueba voces:  --voice <nombre> [tono]
+#   ./miku.sh --voice-list [ruta]     recorre el catálogo de voces de piper
+#   ./miku.sh --voice-install <ruta>  instala una del catálogo
 #   ./miku.sh --status     dice si está corriendo y con qué voz
 set -e
 
@@ -95,6 +97,17 @@ case "${1:-}" in
 
         echo "Reproduciendo $2 con tono $PITCH..."
         pw-play "$OUT" 2>/dev/null || paplay "$OUT" 2>/dev/null || aplay -q "$OUT" 2>/dev/null
+        exit 0
+        ;;
+
+    --voice-list)
+        python3 "$HERE/scripts/voices.py" list "${2:-}"
+        exit 0
+        ;;
+
+    --voice-install)
+        [ -n "$2" ] || { echo "Uso: ./miku.sh --voice-install es/es_MX/claude/high" >&2; exit 1; }
+        python3 "$HERE/scripts/voices.py" install "$2"
         exit 0
         ;;
 

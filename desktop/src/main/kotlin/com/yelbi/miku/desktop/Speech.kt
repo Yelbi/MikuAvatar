@@ -1,5 +1,6 @@
 package com.yelbi.miku.desktop
 
+import com.yelbi.miku.brain.spokenForm
 import java.awt.Canvas
 import java.awt.Font
 import java.io.File
@@ -128,10 +129,12 @@ class Voice(private val settings: VoiceSettings = VoiceSettings.load()) {
     fun say(text: String) {
         stop()
         lastError = null
+        // The bubble keeps the emoji; the speakers do not need them read out
+        val spoken = spokenForm(text)
         try {
             when {
-                settings.usesPiper && player != null -> speakWithPiper(text)
-                espeak != null -> speaking = speakWithEspeak(text)
+                settings.usesPiper && player != null -> speakWithPiper(spoken)
+                espeak != null -> speaking = speakWithEspeak(spoken)
                 else -> return
             }
         } catch (e: Exception) {
