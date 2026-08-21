@@ -232,9 +232,14 @@ private class Controls(private val session: Session) {
         addItemListener { session.continuous = state }
     }
 
+    private val attentive = CheckboxMenuItem("Atenta a \"hey Miku\"").apply {
+        addItemListener { session.listenForName(state) }
+    }
+
     val popup: PopupMenu = PopupMenu().apply {
         add(MenuItem("Hablar con Miku").apply { addActionListener { session.chatOpen = true } })
         add(MenuItem("Escuchar por el micro").apply { addActionListener { session.listen() } })
+        add(attentive)
         add(chatting)
         addSeparator()
 
@@ -283,6 +288,7 @@ private class Controls(private val session: Session) {
         still.state = session.settled
         silent.state = session.quiet
         chatting.state = session.continuous
+        attentive.state = session.wakeWord
         popup.show(window, x, y)
     }
 }

@@ -57,6 +57,26 @@ build() {
 }
 
 stop() {
+    # Por su socket primero. pgrep no siempre la encuentra —depende de qué procesos vea
+    # quien lance esto— y además así se cierra ella sola, guardando lo que recuerda, en vez
+    # de morir de un kill.
+    if python3 - <<'PY'
+import os, socket, sys
+runtime = os.environ.get("XDG_RUNTIME_DIR")
+path = (os.path.join(runtime, "miku-avatar.sock") if runtime and os.path.isdir(runtime)
+        else os.path.expanduser("~/.cache/miku-avatar/control.sock"))
+try:
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(2); s.connect(path); s.sendall(b"quit"); s.close()
+except Exception:
+    sys.exit(1)
+PY
+    then
+        sleep 2
+        echo "Miku cerrada."
+        return 0
+    fi
+
     PID="$(running_pid)"
     if [ -z "$PID" ]; then
         echo "No estaba corriendo."

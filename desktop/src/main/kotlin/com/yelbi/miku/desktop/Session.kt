@@ -66,7 +66,25 @@ class Session(private val scope: CoroutineScope) {
     }
 
     private val voice = Voice()
-    private val ears = Ears()
+    /**
+     * Whether she listens for her name the rest of the time.
+     *
+     * Read from the settings so it can be turned off for good, and mirrored in her menu. A
+     * microphone that is always open is a real thing to ask for, even when nothing it hears
+     * leaves the machine, so it is one switch away.
+     */
+    var wakeWord: Boolean by mutableStateOf(
+        runCatching {
+            java.util.Properties().apply {
+                if (Platform.settingsFile.isFile) {
+                    Platform.settingsFile.inputStream().use { load(it) }
+                }
+            }.getProperty("mic.wake")
+        }.getOrNull()?.lowercase() != "false",
+    )
+        private set
+
+    private val ears = Ears(wakeWord = { wakeWord }, onCalled = ::called)
     private val stage = Stage()
     private val songbook = Songbook(stage.songs)
     private val brain = BrainConfigLoader.load(Platform.settingsFile)?.let { MikuBrain(it, memory) }
@@ -113,7 +131,49 @@ class Session(private val scope: CoroutineScope) {
      */
     var continuous: Boolean by mutableStateOf(true)
 
+    init {
+        // Loading Whisper takes a second, and paying it at startup rather than at the first
+        // word means her name works from the moment she appears
+        if (wakeWord) scope.launch(Dispatchers.IO) { ears.warmUp() }
+    }
+
     val listeningAvailable: Boolean get() = ears.available
+
+    /**
+     * What to do when the microphone hears her name.
+     *
+     * Called from the helper's reader thread, so everything it touches is handed to her own
+     * scope rather than done here.
+     */
+    private fun called(call: Called) {
+        if (busy) return
+        scope.launch {
+            when (call) {
+                // Her name on its own: answer, then wait for the rest like anyone would
+                is Called.Name -> {
+                    engine.say(banter.pick(ANSWERING))
+                    status = "Te escucho…"
+                    while (engine.speech != null) delay(SPEECH_POLL_MS)
+                    delay(BREATH_MS)
+                    listen(chained = true)
+                }
+
+                is Called.WithRequest -> {
+                    status = "Oí: \"${call.text}\""
+                    talk(call.text, emptyList(), spoken = true)
+                }
+            }
+        }
+    }
+
+    /** Turns listening for her name on or off. The helper is restarted to match. */
+    fun listenForName(on: Boolean) {
+        if (on == wakeWord) return
+        wakeWord = on
+        status = if (on) "Atenta a su nombre" else "Solo escucha cuando se lo pides"
+        ears.shutdown()
+        if (on) ears.warmUp()
+    }
     val voiceDescription: String get() = voice.description
     val songsFolder: File get() = stage.songs
 
@@ -544,11 +604,15 @@ class Session(private val scope: CoroutineScope) {
                 if (environment.otherAudioPlaying) {
                     status = "Hay audio sonando, contesta en silencio"
                 } else {
+                    // Her voice comes out of the speakers the microphone is pointed at, and a
+                    // wake word she can say herself is a wake word that wakes her up
+                    ears.pause()
                     voice.say(line)
                     voice.lastError?.let { status = it }
                 }
             } else if (line == null) {
                 voice.stop()
+                ears.resume()
             }
         }
 
@@ -584,6 +648,16 @@ class Session(private val scope: CoroutineScope) {
     }
 
     private companion object {
+        /** What she says when she hears her name and nothing else yet. */
+        val ANSWERING = listOf(
+            "¿Sí?",
+            "¿Mmm?",
+            "Dime.",
+            "¡Aquí!",
+            "¿Qué pasa?",
+            "Te escucho.",
+        )
+
         /** What she says when told to keep quiet indefinitely. */
         val HUSHED = listOf(
             "Vale, me callo. Dime cuando quieras.",

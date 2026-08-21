@@ -85,11 +85,11 @@ picture or hand her a document; she answers in character, in her speech bubble a
   first: an open microphone while she is speaking transcribes her own voice back to her. A turn
   that hears nothing ends the exchange rather than holding the microphone open. Switch it off in
   her menu.
-* **Ears** — on the desktop, `scripts/listen.py` records one spoken turn and transcribes it with
+* **Ears** — on the desktop, `scripts/listen.py` records spoken turns and transcribes them with
   faster-whisper, running in its own virtualenv at `~/.local/opt/miku-stt`. It starts recording
   when you speak and stops after 0.7 s of silence — short enough to answer as soon as you stop.
-  Raise `mic.silence` in the config if it cuts you off mid-pause. On Android it is the system recogniser, so
-  there is no model to ship.
+  Raise `mic.silence` in the config if it cuts you off mid-pause. On Android it is the system
+  recogniser, so there is no model to ship. See [Her name](#her-name) for the always-on part.
 * **Voice** — piper, a neural voice, with espeak-ng as the fallback so she is never mute.
   The model lives in `~/.local/share/miku-voices`; swap it by pointing `voice.model` at another
   `.onnx` from [rhasspy/piper-voices](https://huggingface.co/rhasspy/piper-voices).
@@ -97,6 +97,52 @@ picture or hand her a document; she answers in character, in her speech bubble a
 * **Manners** — she goes quiet when something else is playing: no small talk, and answers arrive
   in the bubble without being read out. On the phone she also stops entirely while the screen is
   off, rather than chatting away in a pocket.
+
+### Her name
+
+Say **"hey Miku"** and she answers. Say "hey Miku, canta algo" and she just does it — the name
+and the request in one breath, the way you would talk to a person rather than to a button.
+
+It works in two stages, because always-on listening is only affordable if most of it is cheap:
+
+1. The microphone stays open and the level is watched against the room, which costs nothing.
+   The noise floor is re-measured continuously from the quiet between sentences, so a fan
+   starting up does not deafen her for the rest of the session.
+2. Anything that sounds like a sentence goes through a **small** Whisper model — 0.3 s — purely
+   to see whether her name is in it. Only if it is does the good model read it properly.
+
+Whisper has never heard of her, and left alone writes her name as "Enlico", "Ejmico" or "En
+Mico" — a wake word it cannot spell is a wake word that never fires. It is told who it is
+listening to before every transcription, which turns "Enlico" into "Hey Miku", and the match is
+on the shape of the word rather than the spelling in case it still wanders. Her name in the
+middle of a sentence does not count: talking *about* her is not calling her.
+
+She stops listening while she talks. Her voice comes out of the speakers the microphone is
+pointed at, and a wake word she can say herself is a wake word that wakes her up.
+
+**What it costs**, measured on this machine: 1% of one core while nothing is happening, and
+about 1.1 GB of memory for the two models. Nothing recorded ever leaves the machine — Whisper
+runs locally, and only the sentences that were actually addressed to her reach her brain. Turn
+it off in her menu, or set `mic.wake=false`.
+
+What the helper hears goes to `~/.local/share/miku-avatar/ears.log`, which is the place to look
+if she wakes when she should not, or does not when she should.
+
+### Settings for the microphone
+
+In `~/.config/miku-avatar/config.properties`:
+
+| Key | Default | What it does |
+| --- | --- | --- |
+| `mic.wake` | `true` | listen for her name the rest of the time |
+| `mic.silence` | `0.7` | seconds of quiet that end a sentence |
+| `mic.model` | `small` | the model that reads what she was asked |
+| `mic.wakeModel` | `tiny` | the model that only has to spot her name |
+
+`mic.model` is the one worth knowing about. Transcribing a three-second sentence takes 1.71 s
+with `small`, 0.46 s with `base` and 0.30 s with `tiny`. `small` is the default because a
+misheard order is worse than a slow one, but `base` takes a second and a quarter off every
+spoken turn if that trade looks different to you.
 
 ### Credentials
 
