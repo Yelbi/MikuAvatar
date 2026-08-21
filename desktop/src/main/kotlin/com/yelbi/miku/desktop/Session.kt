@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import com.yelbi.miku.brain.BrainConfigLoader
 import com.yelbi.miku.brain.Document
 import com.yelbi.miku.brain.Keepsake
+import java.io.File
 import com.yelbi.miku.brain.MikuBrain
 import com.yelbi.miku.brain.NoteRequest
 import com.yelbi.miku.brain.QuietRequest
@@ -23,7 +24,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 
 /**
  * Everything the avatar is and does, apart from how she is drawn.
@@ -37,7 +37,7 @@ import java.io.File
  */
 class Session(private val scope: CoroutineScope) {
 
-    private val keepsake = Keepsake.default()
+    private val keepsake = Keepsake(Platform.memoryFile)
     private val memory = keepsake.load()
 
     /**
@@ -69,7 +69,7 @@ class Session(private val scope: CoroutineScope) {
     private val ears = Ears()
     private val stage = Stage()
     private val songbook = Songbook(stage.songs)
-    private val brain = BrainConfigLoader.load()?.let { MikuBrain(it, memory) }
+    private val brain = BrainConfigLoader.load(Platform.settingsFile)?.let { MikuBrain(it, memory) }
 
     // ---------------------------------------------------------------- what the window reads
 

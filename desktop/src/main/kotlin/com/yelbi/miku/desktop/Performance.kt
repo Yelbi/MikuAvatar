@@ -21,51 +21,44 @@ data class Track(val bpm: Double? = null, val duration: Double? = null)
  * one, which is exactly the wrong place to spend them.
  */
 class Stage(
-    val songs: File = File(System.getProperty("user.home"), ".local/share/miku-songs"),
-    private val python: File = File(System.getProperty("user.home"), ".local/opt/miku-stt/bin/python"),
+    val songs: File = Platform.songsFolder,
+    private val python: File = Platform.listener,
 ) {
-    private val player: String? = which("pw-play") ?: which("paplay") ?: which("aplay")
+    private val audio = Audio()
     private val json = Json { ignoreUnknownKeys = true }
     private val analysed = ConcurrentHashMap<String, Track>()
 
-    private var playing: Process? = null
+    private var playing: Boolean = false
     private var startedAt: Long = 0
 
-    val canPlay: Boolean get() = player != null
+    val canPlay: Boolean get() = audio.canPlayCompressed
 
     /** Seconds since the current track started, or 0 when nothing is playing. */
     val elapsed: Double
-        get() = if (playing == null) 0.0 else (System.currentTimeMillis() - startedAt) / 1000.0
+        get() = if (!playing) 0.0 else (System.currentTimeMillis() - startedAt) / 1000.0
 
     /** Starts [track]. Returns false when there is no way to play audio at all. */
     fun play(track: File, onFinished: () -> Unit): Boolean {
         stop()
-        val binary = player ?: return false
-
-        val process = ProcessBuilder(binary, track.absolutePath)
-            .redirectErrorStream(true)
-            .start()
-        playing = process
         startedAt = System.currentTimeMillis()
+        playing = true
 
-        Thread {
-            process.inputStream.bufferedReader().readText()
-            runCatching { process.waitFor() }
-            if (playing === process) {
-                playing = null
+        val started = audio.play(track) {
+            if (playing) {
+                playing = false
                 onFinished()
             }
-        }.apply { isDaemon = true }.start()
-
-        return true
+        }
+        if (!started) playing = false
+        return started
     }
 
     fun stop() {
-        playing?.let { runCatching { it.destroy() } }
-        playing = null
+        audio.stop()
+        playing = false
     }
 
-    val isPlaying: Boolean get() = playing?.isAlive == true
+    val isPlaying: Boolean get() = playing && audio.isPlaying
 
     /**
      * Tempo and length of [track], measured once and remembered.

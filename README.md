@@ -145,6 +145,40 @@ geometry and the compositor is the only thing that can answer. Elsewhere she sim
 ledges and keeps to the floor. When the window closes or moves away she drops; when it is
 merely nudged she rides along.
 
+## Windows
+
+The engine, the brain, her memory and the drawing are the same everywhere; what differs is
+where files belong and which of the things she talks to exist. `Platform` resolves the first,
+and where something does not exist she carries on without it rather than failing.
+
+```powershell
+.\miku.ps1            # compila la primera vez y la arranca
+.\miku.ps1 -Status
+.\miku.ps1 -Stop
+.\miku.ps1 menu       # órdenes, igual que en Linux
+```
+
+**It has to be built on Windows.** `createDistributable` runs jpackage, which only builds for
+the machine it runs on, so a Linux build cannot produce a Windows one. Node the JDK 21 and the
+repository, then run the script.
+
+| | Windows |
+| --- | --- |
+| Walking, dragging, sitting, click-through | works — AWT window shaping is cross-platform |
+| Conversation, photos, documents, memory | works — nothing platform-specific in them |
+| Her voice | works with piper in `%LOCALAPPDATA%\Miku\piper\piper.exe`; espeak-ng if installed |
+| Songs | needs `ffplay` or `mpv` on PATH — the JDK has no MP3 decoder |
+| Microphone | needs the faster-whisper environment at `%LOCALAPPDATA%\Miku\stt` |
+| Perching on windows | Linux only — reading window geometry is `hyprctl` |
+| Staying quiet over other audio | Linux only — that check is `pactl` |
+| Noticing which app has focus | Linux only, same reason |
+
+Settings live in `%APPDATA%\Miku\config.properties`, and her memory, songs and voices under
+`%LOCALAPPDATA%\Miku`.
+
+**Not verified.** It compiles and the platform-specific paths are right, but I have no Windows
+machine to run it on — treat the first launch there as a test, not a delivery.
+
 ## Getting her out of the way
 
 Two switches in her menu, for when she is charming but you are working:

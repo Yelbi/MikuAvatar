@@ -66,16 +66,15 @@ data class VoiceSettings(
         private const val DEFAULT_MODEL = "es_ES-sharvard-medium.onnx"
 
         /** Reads the same config file the API key lives in, so everything is in one place. */
-        fun load(home: String = System.getProperty("user.home")): VoiceSettings {
+        fun load(): VoiceSettings {
             val properties = java.util.Properties().apply {
-                val file = File(home, ".config/miku-avatar/config.properties")
+                val file = Platform.settingsFile
                 if (file.isFile) file.inputStream().use { load(it) }
             }
 
-            val piper = properties.getProperty("voice.piper")?.let(::File)
-                ?: File(home, ".local/opt/piper/piper")
+            val piper = properties.getProperty("voice.piper")?.let(::File) ?: Platform.piper
             val model = properties.getProperty("voice.model")?.let(::File)
-                ?: File(home, ".local/share/miku-voices/$DEFAULT_MODEL")
+                ?: File(Platform.voicesFolder, DEFAULT_MODEL)
             val speed = properties.getProperty("voice.speed")?.toDoubleOrNull() ?: 1.0
             val pitch = properties.getProperty("voice.pitch")?.toDoubleOrNull() ?: 1.0
 
@@ -101,9 +100,9 @@ data class VoiceSettings(
  */
 class Voice(private val settings: VoiceSettings = VoiceSettings.load()) {
 
-    private val espeak: String? = which("espeak-ng") ?: which("espeak")
-    private val player: String? = which("pw-play") ?: which("paplay") ?: which("aplay")
-    private val ffmpeg: String? = which("ffmpeg")
+    private val espeak: String? = Platform.which("espeak-ng", "espeak")
+    private val ffmpeg: String? = Platform.which("ffmpeg")
+    private val audio = Audio()
 
     private var speaking: Process? = null
 
@@ -114,7 +113,7 @@ class Voice(private val settings: VoiceSettings = VoiceSettings.load()) {
 
     /** A short description of how she is speaking, for the settings display. */
     val description: String = when {
-        settings.usesPiper && player != null -> buildString {
+        settings.usesPiper -> buildString {
             append("piper (")
             append(settings.model?.nameWithoutExtension)
             if (settings.pitch != 1.0) append(", tono ×%.2f".format(settings.pitch))
@@ -124,7 +123,7 @@ class Voice(private val settings: VoiceSettings = VoiceSettings.load()) {
         else -> "sin voz"
     }
 
-    val available: Boolean get() = (settings.usesPiper && player != null) || espeak != null
+    val available: Boolean get() = settings.usesPiper || espeak != null
 
     fun say(text: String) {
         stop()
@@ -133,7 +132,7 @@ class Voice(private val settings: VoiceSettings = VoiceSettings.load()) {
         val spoken = spokenForm(text)
         try {
             when {
-                settings.usesPiper && player != null -> speakWithPiper(spoken)
+                settings.usesPiper -> speakWithPiper(spoken)
                 espeak != null -> speaking = speakWithEspeak(spoken)
                 else -> return
             }
@@ -145,6 +144,7 @@ class Voice(private val settings: VoiceSettings = VoiceSettings.load()) {
     fun stop() {
         speaking?.let { runCatching { it.destroy() } }
         speaking = null
+        audio.stop()
     }
 
     /**
@@ -179,21 +179,12 @@ class Voice(private val settings: VoiceSettings = VoiceSettings.load()) {
 
         val audible = shiftPitch(wav)
 
-        val play = ProcessBuilder(player!!, audible.absolutePath).redirectErrorStream(true).start()
-        speaking = play
-
-        // Read the output rather than discarding it: the last time this broke, the reason was a
-        // single line on stderr that nobody was listening to
-        Thread {
-            val log = play.inputStream.bufferedReader().readText()
-            val exit = runCatching { play.waitFor() }.getOrDefault(-1)
-            if (exit > 0) {
-                lastError = "El reproductor falló: " +
-                    log.trim().takeLast(120).ifBlank { "código $exit" }
-            }
+        // Piper writes a WAV, and a WAV is the one thing every machine can play unaided
+        audio.play(audible) {
             wav.delete()
             if (audible != wav) audible.delete()
-        }.apply { isDaemon = true }.start()
+        }
+        audio.lastError?.let { lastError = it }
     }
 
     /**

@@ -65,15 +65,20 @@ class Remote(private val onCommand: (String) -> Unit) {
         }.getOrDefault(false)
 
         /**
-         * In the runtime directory when there is one, since that is cleaned up on logout and
-         * is where per-session sockets belong.
+         * In the session's runtime directory where there is one, since that is cleaned up on
+         * logout and is where per-session sockets belong. Windows has no such place, so the
+         * socket goes with the rest of her data.
+         *
+         * Unix domain sockets themselves work on both: Windows has supported them since 10,
+         * and the JDK since 16.
          */
         fun socketPath(): File {
             val runtime = System.getenv("XDG_RUNTIME_DIR")
-            return if (!runtime.isNullOrBlank() && File(runtime).isDirectory) {
-                File(runtime, "miku-avatar.sock")
-            } else {
-                File(System.getProperty("user.home"), ".cache/miku-avatar/control.sock")
+            return when {
+                !Platform.isWindows && !runtime.isNullOrBlank() && File(runtime).isDirectory ->
+                    File(runtime, "miku-avatar.sock")
+
+                else -> File(Platform.data, "miku-avatar/control.sock")
             }
         }
     }

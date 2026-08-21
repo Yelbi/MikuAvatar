@@ -27,7 +27,7 @@ private data class Turn(val text: String = "", val reason: String = "")
  * started on first use and reused after that.
  */
 class Ears(
-    private val python: File = File(System.getProperty("user.home"), ".local/opt/miku-stt/bin/python"),
+    private val python: File = Platform.listener,
 ) {
     val available: Boolean get() = python.canExecute()
 
