@@ -141,3 +141,46 @@ class StopRequestTest {
         assertFalse(SingRequest.isStopping("canta algo"))
     }
 }
+
+class SongPickingTest {
+
+    private fun folderWith(vararg names: String): File {
+        val folder = File.createTempFile("miku-songs", "").let { it.delete(); it.mkdirs(); it }
+        names.forEach { File(folder, it).writeText("x") }
+        return folder
+    }
+
+    @Test
+    fun `a song is found by name, however it is typed`() {
+        val folder = folderWith("World is Mine.mp3", "Senbonzakura.mp3")
+        val songbook = Songbook(folder)
+
+        assertEquals("World is Mine", songbook.matching("canta world is mine")?.title)
+        assertEquals("World is Mine", songbook.matching("CANTA WORLD IS MINE")?.title)
+        assertEquals("Senbonzakura", songbook.matching("ponme senbonzakura por favor")?.title)
+
+        folder.deleteRecursively()
+    }
+
+    @Test
+    fun `accents do not have to be typed`() {
+        val folder = folderWith("Canción de Miku.mp3")
+        assertEquals("Canción de Miku", Songbook(folder).matching("canta cancion de miku")?.title)
+        folder.deleteRecursively()
+    }
+
+    @Test
+    fun `the longer title wins when one contains the other`() {
+        val folder = folderWith("Miku Miku.mp3", "Miku Miku ni Shite Ageru.mp3")
+        val found = Songbook(folder).matching("canta miku miku ni shite ageru")
+        assertEquals("Miku Miku ni Shite Ageru", found?.title)
+        folder.deleteRecursively()
+    }
+
+    @Test
+    fun `asking for nothing in particular matches nothing`() {
+        val folder = folderWith("World is Mine.mp3")
+        assertNull(Songbook(folder).matching("canta algo"))
+        folder.deleteRecursively()
+    }
+}

@@ -48,6 +48,14 @@ enum class Sprite(val file: String) {
     RUN_RIGHT_2("run_right_2.png"),
     RUN_RIGHT_3("run_right_3.png"),
 
+    // Hanging onto the top edge of a window, only her head and hands showing
+    PERCH_0("perch_0.png"),
+    PERCH_1("perch_1.png"),
+    PERCH_2("perch_2.png"),
+    PERCH_3("perch_3.png"),
+    PERCH_4("perch_4.png"),
+    PERCH_5("perch_5.png"),
+
     // Having a snack, facing the user
     EAT_0("eat_0.png"),
     EAT_1("eat_1.png"),

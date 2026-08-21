@@ -119,6 +119,9 @@ announced in her bubble, and she carries on to the next after a pause. The reque
 the app rather than left to the model, because it has to change what the app *does* — start
 audio, run the animation — and not merely what she replies.
 
+* **Choosing** works either way: the menu grows a **Cantar…** list of everything in the folder,
+  and asking by name in chat picks that track — accents and capitals optional, and the longer
+  title wins when one contains another.
 * **Songs** live in `~/.local/share/miku-songs`. Nothing is bundled; her repertoire is a matter
   of taste, and someone else's music is not ours to give away. `./miku.sh --songs` says what she
   has. With the folder empty she improvises a verse instead, so the feature works from the first
@@ -130,6 +133,17 @@ audio, run the animation — and not merely what she replies.
   over the plausible beat range — and her animation is held to it, so she moves to the song
   rather than at a fixed speed. Playback starts first and the analysis catches up, since a
   couple of silent seconds before the music is the wrong place to spend them.
+
+## Sitting on windows
+
+Drop her gently on the top edge of a window and she hangs off it, only her head and hands over
+the rim. Throw her at one and she does not: a fling across the screen sticking to the first
+thing it passes would be infuriating rather than charming.
+
+The edges come from `hyprctl`, because on Wayland an application cannot see other windows'
+geometry and the compositor is the only thing that can answer. Elsewhere she simply finds no
+ledges and keeps to the floor. When the window closes or moves away she drops; when it is
+merely nudged she rides along.
 
 ## Driving her from the keyboard
 

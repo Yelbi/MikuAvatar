@@ -51,6 +51,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
+import java.awt.Menu
 import java.awt.MenuItem
 import javax.swing.SwingUtilities
 import java.awt.PopupMenu
@@ -160,9 +161,18 @@ fun main() = application {
      * Puts on a show: the whole folder, shuffled. With no tracks she improvises a verse
      * instead, so asking her to sing works before anything has been added.
      */
-    fun perform() {
+    fun perform(chosen: Song? = null) {
         stage.stop()
         val tracks = songbook.songs()
+
+        if (chosen != null) {
+            // One song asked for by name: play it, then carry on with the rest
+            setlist.clear()
+            setlist.addAll(tracks.filter { it.file != chosen.file }.shuffled())
+            setlist.add(0, chosen)
+            playNext()
+            return
+        }
 
         if (tracks.isNotEmpty()) {
             setlist.clear()
@@ -207,7 +217,7 @@ fun main() = application {
             return
         }
         if (files.isEmpty() && SingRequest.isAsking(text)) {
-            perform()
+            perform(songbook.matching(text))
             return
         }
 
@@ -294,6 +304,19 @@ fun main() = application {
                 })
                 addSeparator()
                 add(MenuItem("Que cante").apply { addActionListener { perform() } })
+                songbook.songs().takeIf { it.isNotEmpty() }?.let { available ->
+                    add(
+                        Menu("Cantar…").apply {
+                            available.forEach { song ->
+                                add(
+                                    MenuItem(song.title).apply {
+                                        addActionListener { perform(song) }
+                                    },
+                                )
+                            }
+                        },
+                    )
+                }
                 add(MenuItem("Parar la música").apply {
                     addActionListener { endConcert(null) }
                 })

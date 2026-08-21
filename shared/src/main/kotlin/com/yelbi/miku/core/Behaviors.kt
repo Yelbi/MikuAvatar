@@ -82,6 +82,15 @@ class Falling : Behavior() {
             vx = -vx * Physics.BOUNCE_DAMPING
         }
 
+        // Catch a window edge on the way past, before checking the floor below it
+        environment.ledges
+            .firstOrNull { it.holds(x) && avatar.position.y <= it.y && y >= it.y }
+            ?.let { ledge ->
+                avatar.position = Point(x, ledge.y.toFloat())
+                avatar.velocity = Point(0f, 0f)
+                return Perched(ledge)
+            }
+
         if (y >= area.maxY) {
             avatar.position = Point(x, area.maxY)
             avatar.velocity = Point(0f, 0f)
@@ -204,6 +213,36 @@ class Walking(
 
         fun randomRun(random: Random) =
             Walking(Physics.RUN_SPEED, random.nextInt(40, 120), running = true)
+    }
+}
+
+/**
+ * Hanging onto the top edge of a window, only her head and hands over the rim.
+ *
+ * She stays there until the window does not: closed, moved or scrolled away, the edge stops
+ * being in [Environment.ledges] and she drops. That is simpler and more honest than trying to
+ * follow a window around, and it looks the same to anyone watching.
+ */
+class Perched(private val ledge: Ledge) : Behavior() {
+    override val animation = Animation(
+        listOf(
+            Frame(Sprite.PERCH_0, holdTicks = 50),
+            Frame(Sprite.PERCH_1, holdTicks = 20),
+            Frame(Sprite.PERCH_2, holdTicks = 25),
+            Frame(Sprite.PERCH_0, holdTicks = 60),
+            Frame(Sprite.PERCH_3, holdTicks = 18),
+            Frame(Sprite.PERCH_4, holdTicks = 18),
+            Frame(Sprite.PERCH_5, holdTicks = 22),
+        ),
+    )
+
+    override fun step(avatar: Avatar, environment: Environment, random: Random): Behavior? {
+        val still = environment.ledges.firstOrNull { it.matches(ledge) }
+            ?: return Falling()
+
+        // Ride along if the window moved a little; a big jump counts as gone
+        avatar.position = Point(avatar.position.x.coerceIn(still.left.toFloat(), still.right.toFloat()), still.y.toFloat())
+        return null
     }
 }
 

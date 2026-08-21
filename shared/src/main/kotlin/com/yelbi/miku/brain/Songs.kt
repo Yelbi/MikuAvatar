@@ -85,6 +85,26 @@ class Songbook(private val directory: File) {
     /** A track at random, or null when the folder is empty. */
     fun pick(random: Random = Random.Default): Song? = songs().randomOrNull(random)
 
+    /**
+     * The song named somewhere in [text], if any.
+     *
+     * Matched without accents or case, because nobody types "Sekai wa Koi ni Ochiteiru"
+     * exactly, and longest-title-first so "Miku Miku" does not win over "Miku Miku ni Shite
+     * Ageru" when both are in the folder.
+     */
+    fun matching(text: String): Song? {
+        val haystack = fold(text)
+        return songs()
+            .sortedByDescending { it.title.length }
+            .firstOrNull { haystack.contains(fold(it.title)) }
+    }
+
+    private fun fold(text: String): String =
+        java.text.Normalizer.normalize(text.lowercase(), java.text.Normalizer.Form.NFD)
+            .replace(Regex("\\p{M}+"), "")
+            .replace(Regex("[^a-z0-9]+"), " ")
+            .trim()
+
     private fun prettify(name: String): String =
         name.replace('_', ' ')
             .replace('-', ' ')

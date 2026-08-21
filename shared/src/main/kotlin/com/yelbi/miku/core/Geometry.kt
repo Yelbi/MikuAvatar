@@ -17,6 +17,35 @@ data class Bounds(val left: Int, val top: Int, val right: Int, val bottom: Int) 
 enum class Facing { LEFT, RIGHT }
 
 /**
+ * A surface she can hang onto: the top edge of one of the user's windows.
+ *
+ * Only the top edge, because that is the one you can put something on. [tolerance] is how far
+ * off she may be and still catch it — landing has to be forgiving or it never happens.
+ */
+data class Ledge(val left: Int, val right: Int, val y: Int) {
+
+    fun holds(x: Float, tolerance: Float = 0f): Boolean =
+        x >= left - tolerance && x <= right + tolerance
+
+    /**
+     * Whether this is recognisably the same edge as [other], allowing for a window that has
+     * been nudged or resized rather than closed.
+     */
+    fun matches(other: Ledge): Boolean =
+        kotlin.math.abs(y - other.y) <= DRIFT &&
+            right >= other.left - DRIFT &&
+            left <= other.right + DRIFT
+
+    companion object {
+        /** How close a drop has to be to an edge to catch it, in screen pixels. */
+        const val CATCH_DISTANCE = 26f
+
+        /** How far a window may move and still count as the one she is sitting on. */
+        const val DRIFT = 60
+    }
+}
+
+/**
  * The positions an avatar's anchor may take while keeping her whole sprite on screen.
  *
  * Her position is the point between her feet, so the sprite reaches half a cell to either side

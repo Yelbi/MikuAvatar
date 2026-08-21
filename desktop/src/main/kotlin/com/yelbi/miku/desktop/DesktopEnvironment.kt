@@ -37,6 +37,10 @@ class DesktopEnvironment : Environment {
 
     override val smallTalk: List<String> = SMALL_TALK
 
+    private val windows = WindowLedges()
+
+    override val ledges: List<com.yelbi.miku.core.Ledge> get() = windows.ledges
+
     private val audio = AudioActivity()
 
     override val otherAudioPlaying: Boolean

@@ -35,6 +35,15 @@ interface Environment {
      */
     val otherAudioPlaying: Boolean
         get() = false
+
+    /**
+     * Top edges of the user's windows, which she can be dropped onto and hang from.
+     *
+     * Empty by default: a platform that cannot see other windows simply has nowhere to perch,
+     * and everything else still works.
+     */
+    val ledges: List<Ledge>
+        get() = emptyList()
 }
 
 /**
@@ -90,6 +99,9 @@ object Physics {
     /** An upper bound on throw speed, so even a violent flick stays readable. */
     const val MAX_THROW_SPEED: Float = 4f
 
+    /** Below this release speed she is being put down, not thrown. */
+    const val GENTLE_RELEASE: Float = 9f
+
     /**
      * How far below the pointer her feet hang while held, as a fraction of her height, so it
      * looks like the user has her by the hair rather than balanced on the cursor.
@@ -118,13 +130,23 @@ class AvatarEngine(
 
         // One place where every behaviour is kept on screen, so none of them can escape it —
         // including Dragged, which otherwise follows the pointer straight off the edge.
+        //
+        // Perching is exempt vertically: hanging off a window near the top of the screen is
+        // the whole point, and the sprite for it is drawn to be cut off at the edge anyway.
         val area = environment.walkableArea()
-        avatar.position = Point(area.clampX(avatar.position.x), area.clampY(avatar.position.y))
+        val perched = avatar.behavior is Perched
+        avatar.position = Point(
+            area.clampX(avatar.position.x),
+            if (perched) avatar.position.y else area.clampY(avatar.position.y),
+        )
 
         // Back to the song once whatever interrupted it has finished. Being picked up and
         // dropped mid-track should not end the performance.
+        // Perching is somewhere the user deliberately put her, so it outranks the song;
+        // she picks the singing back up when she leaves the ledge.
         if (performing && avatar.behavior.let {
-                it !is Singing && it !is Dragged && it !is Falling && it !is Landing
+                it !is Singing && it !is Dragged && it !is Falling &&
+                    it !is Landing && it !is Perched
             }
         ) {
             avatar.switchTo(Singing(Int.MAX_VALUE))
@@ -140,8 +162,27 @@ class AvatarEngine(
     /** The user let go, flinging her with [throwVelocity] screen pixels per tick. */
     fun endDrag(throwVelocity: Point) {
         avatar.held = false
+
+        // Put down gently on a window edge, she stays on it. Thrown at one, she does not:
+        // a fling across the screen should not stick to the first thing it passes.
+        val gentle = hypot(throwVelocity.x, throwVelocity.y) < Physics.GENTLE_RELEASE
+        val ledge = if (gentle) nearbyLedge() else null
+
+        if (ledge != null) {
+            avatar.position = Point(avatar.position.x, ledge.y.toFloat())
+            avatar.velocity = Point(0f, 0f)
+            avatar.switchTo(Perched(ledge))
+            return
+        }
+
         avatar.velocity = limitThrow(throwVelocity)
         avatar.switchTo(Falling())
+    }
+
+    /** The window edge she was let go over, if she was let go over one. */
+    private fun nearbyLedge(): Ledge? = environment.ledges.firstOrNull { ledge ->
+        ledge.holds(avatar.position.x, Ledge.CATCH_DISTANCE) &&
+            kotlin.math.abs(avatar.position.y - ledge.y) <= Ledge.CATCH_DISTANCE
     }
 
     /** Damps the pointer's speed and caps it, so a quick flick does not launch her off screen. */

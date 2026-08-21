@@ -223,7 +223,7 @@ class AvatarEngineTest {
     fun `every sprite the engine can ask for has a distinct file`() {
         val files = Sprite.entries.map { it.file }
         assertEquals(files.size, files.toSet().size, "two sprites share a file name")
-        assertEquals(50, files.size)
+        assertEquals(56, files.size)
     }
 }
 
@@ -247,5 +247,87 @@ class SingingTempoTest {
         assertEquals(Singing.DEFAULT_HOLD, Singing.holdFor(0.0))
         assertEquals(Singing.DEFAULT_HOLD, Singing.holdFor(-40.0))
         assertTrue(Singing.holdFor(10_000.0) >= 2)
+    }
+}
+
+class PerchingTest {
+
+    private val screen = Bounds(left = 0, top = 0, right = 1920, bottom = 1080)
+    private val ledge = Ledge(left = 400, right = 1000, y = 500)
+
+    private class World(
+        override val screen: Bounds,
+        override var ledges: List<Ledge> = emptyList(),
+        override var pointer: Point? = null,
+        override val spriteScale: Float = 4f,
+    ) : Environment
+
+    @Test
+    fun `falling past a window edge catches it`() {
+        val world = World(screen, listOf(ledge))
+        val engine = AvatarEngine(world, Point(700f, 100f), Random(1))
+
+        repeat(200) { engine.tick() }
+
+        assertTrue(engine.avatar.behavior is Perched, "should be hanging off the window")
+        assertEquals(ledge.y.toFloat(), engine.avatar.position.y)
+    }
+
+    @Test
+    fun `an edge she is not above does not catch her`() {
+        val world = World(screen, listOf(ledge))
+        val engine = AvatarEngine(world, Point(1500f, 100f), Random(1))
+
+        repeat(300) { engine.tick() }
+
+        assertTrue(engine.avatar.behavior !is Perched, "she was nowhere near that window")
+        assertEquals(screen.bottom.toFloat(), engine.avatar.position.y)
+    }
+
+    @Test
+    fun `put down gently on an edge she stays, thrown at one she does not`() {
+        // She hangs below the pointer while held, so aiming her feet at the ledge means
+        // holding the pointer that much above it
+        val hang = Sprite.CELL_HEIGHT * 4f * Physics.DRAG_HANG_FRACTION
+        val overLedge = Point(700f, ledge.y - hang)
+
+        val gentle = World(screen, listOf(ledge), pointer = overLedge)
+        val engine = AvatarEngine(gentle, Point(700f, 900f), Random(2))
+        engine.startDrag()
+        engine.tick()
+        engine.endDrag(Point(0.5f, 0.5f))
+        assertTrue(engine.avatar.behavior is Perched, "a gentle release should stick")
+
+        val thrown = World(screen, listOf(ledge), pointer = overLedge)
+        val flung = AvatarEngine(thrown, Point(700f, 900f), Random(2))
+        flung.startDrag()
+        flung.tick()
+        flung.endDrag(Point(40f, -30f))
+        assertTrue(flung.avatar.behavior !is Perched, "a fling should not stick to a window")
+    }
+
+    @Test
+    fun `she drops when the window goes away`() {
+        val world = World(screen, listOf(ledge))
+        val engine = AvatarEngine(world, Point(700f, 100f), Random(3))
+        repeat(200) { engine.tick() }
+        assertTrue(engine.avatar.behavior is Perched)
+
+        world.ledges = emptyList()
+        engine.tick()
+        assertTrue(engine.avatar.behavior is Falling, "nothing left to hang from")
+    }
+
+    @Test
+    fun `she rides a window that shifts a little`() {
+        val world = World(screen, listOf(ledge))
+        val engine = AvatarEngine(world, Point(700f, 100f), Random(4))
+        repeat(200) { engine.tick() }
+
+        world.ledges = listOf(Ledge(left = 430, right = 1030, y = 530))
+        engine.tick()
+
+        assertTrue(engine.avatar.behavior is Perched, "a nudged window is the same window")
+        assertEquals(530f, engine.avatar.position.y)
     }
 }
