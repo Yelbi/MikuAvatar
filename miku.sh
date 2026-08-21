@@ -20,6 +20,7 @@
 #   ./miku.sh --roam       que vuelva a moverse
 #   ./miku.sh --hush       que deje de hablar sola
 #   ./miku.sh --speak      que vuelva a hablar sola
+#   ./miku.sh --sync       iguala su memoria y le pasa las canciones al móvil
 #   ./miku.sh --songs      dónde poner sus canciones y cuáles tiene
 #   ./miku.sh --voice      lista o prueba voces:  --voice <nombre> [tono]
 #   ./miku.sh --voice-list [ruta]     recorre el catálogo de voces de piper
@@ -136,6 +137,73 @@ except Exception:
     sys.exit("Miku no está corriendo (o no acepta órdenes todavía).")
 PY
         exit $?
+        ;;
+
+    --sync)
+        # Ella es un solo personaje en dos pantallas: la memoria se funde en las dos
+        # direcciones, y las canciones viajan del portátil al móvil para no guardarlas dos veces.
+        ANDROID_HOME="${ANDROID_HOME:-$HOME/Android/Sdk}"
+        ADB_BIN="$ANDROID_HOME/platform-tools/adb"
+        [ -x "$ADB_BIN" ] || { echo "Falta adb en $ADB_BIN" >&2; exit 1; }
+
+        # adb guarda su clave en $HOME/.android, y aquí ese directorio es de root y no se puede
+        # leer. Se le da uno propio en vez de dejarlo morir sin explicar por qué.
+        ADB_HOME="$HOME"
+        if [ ! -w "$HOME/.android" ]; then
+            ADB_HOME="$HOME/.adb-home"
+            mkdir -p "$ADB_HOME/.android"
+        fi
+        adb_run() { HOME="$ADB_HOME" ANDROID_HOME="$ANDROID_HOME" "$ADB_BIN" "$@"; }
+
+        DEV=$(adb_run devices | awk 'NR==2 && $2=="device" {print $1}')
+        [ -n "$DEV" ] || { echo "El móvil no está conectado. Enciende la depuración inalámbrica." >&2; exit 1; }
+
+        PHONE=/sdcard/Android/data/com.yelbi.miku/files
+        MINE="$HOME/.local/share/miku-avatar/memory.json"
+        WORK="$TMPDIR/sync"; rm -rf "$WORK"; mkdir -p "$WORK"
+
+        RUNTIME="$JAVA_HOME/bin/java"
+        [ -x "$RUNTIME" ] || { echo "No encuentro Java en $JAVA_HOME" >&2; exit 1; }
+        [ -d "$APP_DIR/Miku/lib/app" ] || { echo "Compílala una vez con ./miku.sh" >&2; exit 1; }
+
+        # Las dos se paran primero. Una instancia viva guarda su propia versión al salir y
+        # pisaría lo que acabamos de fundir — que es exactamente el fallo que esto evita.
+        WAS_RUNNING=""
+        if [ -n "$(running_pid)" ]; then WAS_RUNNING=1; stop >/dev/null; fi
+        adb_run -s "$DEV" shell am force-stop com.yelbi.miku >/dev/null 2>&1 || true
+
+        echo "Memoria…"
+        adb_run -s "$DEV" shell run-as com.yelbi.miku cat files/memory.json > "$WORK/phone.json" 2>/dev/null || true
+        [ -s "$WORK/phone.json" ] || echo "{}" > "$WORK/phone.json"
+        [ -f "$MINE" ] || { mkdir -p "$(dirname "$MINE")"; echo "{}" > "$MINE"; }
+
+        "$RUNTIME" -cp "$APP_DIR/Miku/lib/app/*" com.yelbi.miku.desktop.SyncKt \
+            "$MINE" "$WORK/phone.json" "$WORK/merged.json" || exit 1
+        cp "$WORK/merged.json" "$MINE"
+
+        # Escrito por la entrada estándar directamente en su carpeta privada: pasar por
+        # /sdcard no sirve, porque run-as no puede leer de ahí.
+        adb_run -s "$DEV" shell "run-as com.yelbi.miku sh -c 'cat > files/memory.json'" \
+            < "$WORK/merged.json" || echo "  (no pude escribir en el móvil)" >&2
+        echo "  igualada en los dos"
+
+        echo "Canciones…"
+        SONGS="$HOME/.local/share/miku-songs"
+        adb_run -s "$DEV" shell mkdir -p "$PHONE/songs" >/dev/null 2>&1 || true
+        THERE=$(adb_run -s "$DEV" shell ls "$PHONE/songs" 2>/dev/null | tr -d '\r' || true)
+        sent=0
+        for f in "$SONGS"/*; do
+            [ -f "$f" ] || continue
+            name=$(basename "$f")
+            [ "$name" = "LEEME.txt" ] && continue
+            if ! printf '%s\n' "$THERE" | grep -qxF "$name"; then
+                adb_run -s "$DEV" push "$f" "$PHONE/songs/" >/dev/null 2>&1 && sent=$((sent+1))
+            fi
+        done
+        echo "  $sent archivo(s) nuevos en el móvil"
+
+        [ -n "$WAS_RUNNING" ] && { "$0" >/dev/null 2>&1; echo "Miku otra vez en pantalla."; }
+        exit 0
         ;;
 
     --songs)

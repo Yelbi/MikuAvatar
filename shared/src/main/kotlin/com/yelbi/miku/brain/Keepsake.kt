@@ -4,9 +4,15 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
 
-/** One side of an exchange, kept so a conversation survives a restart. */
+/**
+ * One side of an exchange, kept so a conversation survives a restart.
+ *
+ * [at] is when it was said, in epoch milliseconds. It exists so two devices can have their
+ * memories merged into one story rather than one overwriting the other; older files without it
+ * simply sort to the beginning.
+ */
 @Serializable
-data class Turn(val role: String, val content: String)
+data class Turn(val role: String, val content: String, val at: Long = 0)
 
 /** Everything she carries from one session to the next. */
 @Serializable
@@ -51,6 +57,29 @@ class Keepsake(private val file: File) {
     companion object {
         fun default(home: String = System.getProperty("user.home")): Keepsake =
             Keepsake(File(home, ".local/share/miku-avatar/memory.json"))
+
+        /**
+         * Weaves two memories of the same person into one.
+         *
+         * She is one character living on two screens, so talking to her on the phone should
+         * not be a separate life. Turns are ordered by when they were said and de-duplicated;
+         * notes are a union, since a note is a fact rather than a moment.
+         *
+         * Position is deliberately not merged: where she stands on a laptop means nothing on a
+         * phone, so each device keeps its own.
+         */
+        fun merge(one: Remembered, other: Remembered, keepTurns: Int = 24): Remembered {
+            val conversation = (one.conversation + other.conversation)
+                .distinctBy { it.role to it.content }
+                .sortedBy { it.at }
+                .takeLast(keepTurns)
+
+            val notes = (one.notes + other.notes)
+                .distinctBy { it.lowercase() }
+                .takeLast(MAX_NOTES)
+
+            return Remembered(conversation = conversation, notes = notes, x = one.x, y = one.y)
+        }
 
         /** How many notes to keep; older ones fall off rather than growing without bound. */
         const val MAX_NOTES = 40

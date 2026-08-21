@@ -80,6 +80,9 @@ class MikuBrain(
     /** Things she has been told to remember, carried into every system prompt. */
     private val notes = memory.notes.toMutableList()
 
+    /** When each turn in [history] was said, in step with it. */
+    private val spokenAt = memory.conversation.map { it.at }.toMutableList()
+
     /** Two overlapping questions would otherwise interleave their turns in [history]. */
     private val turnLock = Mutex()
 
@@ -203,12 +206,18 @@ class MikuBrain(
             append(text.trim())
         }
 
+        val now = System.currentTimeMillis()
         history += WireMessage("user", note.ifBlank { "[una imagen]" })
         history += WireMessage("assistant", said)
+        spokenAt += now
+        spokenAt += now
 
         // Keep the list itself bounded, not just what gets sent
         val cap = config.historyTurns * 2
-        while (history.size > cap) history.removeAt(0)
+        while (history.size > cap) {
+            history.removeAt(0)
+            spokenAt.removeAt(0)
+        }
     }
 
     /**
@@ -234,7 +243,11 @@ class MikuBrain(
 
     /** Everything worth writing to disk. */
     fun keepsake(x: Float? = null, y: Float? = null): Remembered = Remembered(
-        conversation = history.map { Turn(it.role, it.content) },
+        conversation = history.mapIndexed { index, message ->
+            // Turns carry when they happened so two devices can be merged in order. Ones
+            // restored from disk keep the time they already had.
+            Turn(message.role, message.content, spokenAt.getOrElse(index) { 0L })
+        },
         notes = notes.toList(),
         x = x,
         y = y,

@@ -159,6 +159,26 @@ Two switches in her menu, for when she is charming but you are working:
 Both work by asking too — "siéntate", "no te muevas", "déjame trabajar", "cállate 30 minutos" —
 and from the keyboard with `--sit`, `--roam`, `--hush` and `--speak`.
 
+## Keeping the two in step
+
+```sh
+./miku.sh --sync
+```
+
+Merges her memory in both directions and pushes any new songs to the phone, so tracks are kept
+in one place. She is one character on two screens: talking to her on the phone should not be a
+separate life.
+
+Turns carry the time they were said so the two histories interleave into one story rather than
+one overwriting the other; notes are a union, since a note is a fact rather than a moment.
+Where she is standing is *not* carried across — a position on a laptop means nothing on a
+phone. Both apps are stopped for the merge: a running one saves its own version on the way out
+and would overwrite what was just merged.
+
+Her voice will not match exactly. The desktop uses piper and Android uses the system engine;
+`voice.pitch` and `voice.speed` apply to both and carry most of who is speaking, but identical
+would mean shipping piper on Android, which is a much larger job.
+
 ## On the phone
 
 The Android app now carries most of what the desktop does: conversation, photos and documents,

@@ -46,6 +46,23 @@ object AndroidBrainConfig {
         return BrainConfig(apiKey = key, model = model)
     }
 
+    /**
+     * How her voice is tuned on this phone, from the same config file as the API key.
+     *
+     * Android's own text-to-speech is a different engine from piper, so it will never sound
+     * identical to the desktop — but pitch and speed are the two knobs that carry most of
+     * "who is speaking", and matching them gets it close.
+     */
+    fun voice(context: Context): Pair<Float, Float> {
+        val fromFile = Properties().apply {
+            val file = configFile(context)
+            if (file.isFile) file.inputStream().use { load(it) }
+        }
+        val pitch = fromFile.getProperty("voice.pitch")?.toFloatOrNull() ?: 1.15f
+        val speed = fromFile.getProperty("voice.speed")?.toFloatOrNull() ?: 1.0f
+        return pitch.coerceIn(0.5f, 2.0f) to speed.coerceIn(0.5f, 2.0f)
+    }
+
     fun saveKey(context: Context, key: String) {
         context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
             .edit()

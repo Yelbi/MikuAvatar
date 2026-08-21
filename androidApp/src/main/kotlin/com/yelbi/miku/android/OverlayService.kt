@@ -208,6 +208,13 @@ class OverlayService : Service() {
         voice = TextToSpeech(this) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 voice?.language = Locale("es", "ES")
+
+                // Tuned from the same config as the desktop. A different engine will never
+                // sound identical, but pitch and speed carry most of who is speaking, and
+                // piper's Spanish voices are adults where she is not.
+                val (pitch, speed) = AndroidBrainConfig.voice(this)
+                voice?.setPitch(pitch)
+                voice?.setSpeechRate(speed)
                 voiceReady = true
             }
         }
