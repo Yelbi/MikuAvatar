@@ -11,35 +11,31 @@ import javax.imageio.ImageIO
 /** The avatar's frames, decoded once at startup and kept in memory. */
 class SpriteCache private constructor(
     private val images: Map<Sprite, ImageBitmap>,
-    private val silhouettes: Map<String, Area>,
+    private val silhouette: Area,
 ) {
 
     operator fun get(sprite: Sprite): ImageBitmap =
         images[sprite] ?: error("Sprite ${sprite.file} was not loaded")
 
     /**
-     * The outline to give the window while she is doing [sprite], scaled up.
+     * One outline covering everything she ever draws, scaled up, for the window's shape.
      *
      * Her window is a rectangle but she is not, and a rectangle swallows every click that
      * lands in the empty corners — including ones meant for whatever is behind her.
      *
-     * One outline per family of frames rather than per frame. Reshaping a window is a
-     * compositor round trip, and doing it five times a second as a walk cycle plays cost more
-     * CPU than the whole rest of her put together: measured at 9-20% against 3%. A family
-     * covers 56% of the tile where a single frame covers 52%, and changes every few seconds
-     * instead of every few ticks.
+     * Deliberately a single shape set once, not one per pose. Changing the shape of a
+     * transparent window exposes area that Compose does not consider damaged, so the previous
+     * frame stays visible there and she ghosts — which is exactly what a wide walk cycle did
+     * over a narrow sitting pose. It was also expensive: per-frame reshaping measured 9-20%
+     * CPU against a 3% baseline, per-family about 4.6%.
+     *
+     * The cost is precision. This covers 77% of the tile where a single frame covers 52%, so
+     * the corners pass clicks through and the gaps between her hair do not.
      */
-    fun outlineOf(sprite: Sprite): Area =
-        silhouettes[familyOf(sprite)] ?: error("No outline for ${sprite.file}")
+    val outline: Area get() = silhouette
 
     companion object {
         /** Loads every sprite from `resources/sprites`, failing loudly if the set is incomplete. */
-        /** Frames that share a pose, so one shape can serve the whole animation. */
-        private fun familyOf(sprite: Sprite): String =
-            sprite.file.removeSuffix(".png").replace(TRAILING_NUMBER, "")
-
-        private val TRAILING_NUMBER = Regex("""_\d+$""")
-
         /**
          * Traces everything [frames] ever covers as a single shape, in window pixels.
          *
@@ -104,13 +100,9 @@ class SpriteCache private constructor(
                 stream.use { ImageIO.read(it) }
             }
 
-            val families = decoded.entries
-                .groupBy { familyOf(it.key) }
-                .mapValues { (_, frames) -> outline(frames.map { it.value }, scale) }
-
             return SpriteCache(
                 images = decoded.mapValues { (_, image) -> image.toComposeImageBitmap() },
-                silhouettes = families,
+                silhouette = outline(decoded.values.toList(), scale),
             )
         }
     }

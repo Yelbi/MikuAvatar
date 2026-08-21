@@ -253,7 +253,7 @@ def main() -> None:
     parser.add_argument("--model", default="small", help="tamaño del modelo whisper")
     parser.add_argument("--language", default="es")
     parser.add_argument("--device", default=None, help="fuente de audio concreta")
-    parser.add_argument("--silence", type=float, default=0.9,
+    parser.add_argument("--silence", type=float, default=0.7,
                         help="segundos de silencio que cierran la grabación")
     parser.add_argument("--max-seconds", type=float, default=14.0)
     parser.add_argument("--serve", action="store_true",

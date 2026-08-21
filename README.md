@@ -80,9 +80,15 @@ picture or hand her a document; she answers in character, in her speech bubble a
 * **Eyes** — images go to the model as base64 alongside the message.
 * **Reading** — documents are extracted to text first: `pdftotext` for PDFs, direct for
   anything textual.
+* **Talking back** — she listens again as soon as she has finished answering, so a spoken
+  conversation does not need a button pressed before every sentence. It waits for her to stop
+  first: an open microphone while she is speaking transcribes her own voice back to her. A turn
+  that hears nothing ends the exchange rather than holding the microphone open. Switch it off in
+  her menu.
 * **Ears** — on the desktop, `scripts/listen.py` records one spoken turn and transcribes it with
   faster-whisper, running in its own virtualenv at `~/.local/opt/miku-stt`. It starts recording
-  when you speak and stops after a short silence. On Android it is the system recogniser, so
+  when you speak and stops after 0.7 s of silence — short enough to answer as soon as you stop.
+  Raise `mic.silence` in the config if it cuts you off mid-pause. On Android it is the system recogniser, so
   there is no model to ship.
 * **Voice** — piper, a neural voice, with espeak-ng as the fallback so she is never mute.
   The model lives in `~/.local/share/miku-voices`; swap it by pointing `voice.model` at another

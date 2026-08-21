@@ -63,6 +63,10 @@ fun main() = application {
         val menu = remember { Controls(session) }
         LaunchedEffect(menu) { window.add(menu.popup) }
 
+        // Shaped once, so clicks land on her and pass through the corners. Reshaping it as she
+        // moves leaves the previous frame showing in the newly exposed area.
+        LaunchedEffect(Unit) { window.shape = session.sprites.outline }
+
         // Bound to a key by the compositor: a focusless window never sees a key press itself
         LaunchedEffect(Unit) {
             Remote { command ->
@@ -101,7 +105,6 @@ fun main() = application {
         LaunchedEffect(Unit) {
             var previousPointer: Point? = null
             var ticks = 0
-            var shapedAs: java.awt.geom.Area? = null
 
             while (coroutineContext.isActive) {
                 val moved = session.tick()
@@ -113,12 +116,6 @@ fun main() = application {
                 // Shape the window to whatever she is doing, so clicks land on her and pass
                 // through everywhere else. Only when the drawing changes: reshaping a window
                 // is a compositor round trip, and most ticks draw the same frame as the last.
-                val outline = session.sprites.outlineOf(session.frame.sprite)
-                if (outline !== shapedAs) {
-                    shapedAs = outline
-                    window.shape = outline
-                }
-
                 // Moving the window goes through the compositor, so only do it when she has
                 // actually gone somewhere
                 if (moved) {
@@ -215,9 +212,14 @@ private class Controls(private val session: Session) {
         addItemListener { if (state) session.hush(null) else session.unhush() }
     }
 
+    private val chatting = CheckboxMenuItem("Conversación continua").apply {
+        addItemListener { session.continuous = state }
+    }
+
     val popup: PopupMenu = PopupMenu().apply {
         add(MenuItem("Hablar con Miku").apply { addActionListener { session.chatOpen = true } })
         add(MenuItem("Escuchar por el micro").apply { addActionListener { session.listen() } })
+        add(chatting)
         addSeparator()
 
         add(still)
@@ -264,6 +266,7 @@ private class Controls(private val session: Session) {
     fun showAt(window: java.awt.Component, x: Int, y: Int) {
         still.state = session.settled
         silent.state = session.quiet
+        chatting.state = session.continuous
         popup.show(window, x, y)
     }
 }

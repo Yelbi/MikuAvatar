@@ -119,7 +119,19 @@ class Ears(
             if (writer != null && reader != null) return writer to reader
         }
 
-        val process = ProcessBuilder(python.absolutePath, script.absolutePath, "--serve").start()
+        // Cuánto silencio cierra la frase. Corto para que conteste en cuanto callas; si te
+        // corta a media pausa, súbelo en la configuración.
+        val silence = runCatching {
+            java.util.Properties().apply {
+                if (Platform.settingsFile.isFile) {
+                    Platform.settingsFile.inputStream().use { load(it) }
+                }
+            }.getProperty("mic.silence")
+        }.getOrNull() ?: DEFAULT_SILENCE
+
+        val process = ProcessBuilder(
+            python.absolutePath, script.absolutePath, "--serve", "--silence", silence,
+        ).start()
         val writer = process.outputStream.bufferedWriter()
         val reader = process.inputStream.bufferedReader()
         val errors = process.errorStream.bufferedReader()
@@ -143,6 +155,9 @@ class Ears(
     }
 
     private companion object {
+        /** Seconds of quiet that end a turn. Short, so she answers as soon as you stop. */
+        const val DEFAULT_SILENCE = "0.7"
+
         const val MAX_WAIT_SECONDS = 120L
     }
 }

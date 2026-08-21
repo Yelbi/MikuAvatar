@@ -104,6 +104,15 @@ class Session(private val scope: CoroutineScope) {
 
     var chatOpen: Boolean by mutableStateOf(false)
 
+    /**
+     * Whether she listens again as soon as she has finished answering.
+     *
+     * On by default: a conversation where you press a button before every sentence is not a
+     * conversation. The chain stops when a turn comes back empty, so saying nothing ends it
+     * rather than leaving the microphone open forever.
+     */
+    var continuous: Boolean by mutableStateOf(true)
+
     val listeningAvailable: Boolean get() = ears.available
     val voiceDescription: String get() = voice.description
     val songsFolder: File get() = stage.songs
@@ -252,7 +261,9 @@ class Session(private val scope: CoroutineScope) {
     }
 
     /** Sends a turn to her brain and lets her answer out loud. */
-    fun talk(text: String, files: List<File> = emptyList()) {
+    fun talk(text: String, files: List<File> = emptyList()) = talk(text, files, spoken = false)
+
+    private fun talk(text: String, files: List<File>, spoken: Boolean) {
         // Asking for a song, for silence, or to be left alone has to change what the app
         // does rather than only what she replies
         if (files.isEmpty() && onStage != null && SingRequest.isStopping(text)) {
@@ -299,10 +310,26 @@ class Session(private val scope: CoroutineScope) {
                     lastSaid = reply.text
                     engine.say(reply.text)
                     status = voice.lastError ?: "Lista"
+                    if (spoken) listenAgain()
                 }
 
                 is Reply.Failed -> status = "No pudo responder: ${reply.reason}"
             }
+        }
+    }
+
+    /**
+     * Waits for her to stop talking, then listens again.
+     *
+     * The wait matters: an open microphone while she is speaking transcribes her own voice
+     * back to her, and she ends up in a conversation with herself.
+     */
+    private fun listenAgain() {
+        if (!continuous || !ears.available) return
+        scope.launch {
+            while (engine.speech != null) delay(SPEECH_POLL_MS)
+            delay(BREATH_MS)
+            if (continuous && !busy && onStage == null) listen(chained = true)
         }
     }
 
@@ -312,20 +339,23 @@ class Session(private val scope: CoroutineScope) {
     // ---------------------------------------------------------------- listening
 
     /** Records one spoken turn and hands it straight to her. */
-    fun listen() {
+    fun listen(chained: Boolean = false) {
+        if (busy) return
         busy = true
-        status = "Escuchando..."
+        status = if (chained) "Te escucho…" else "Escuchando..."
         scope.launch {
             when (val heard = ears.listen()) {
                 is Heard.Words -> {
                     busy = false
                     status = "Oí: \"${heard.text}\""
-                    talk(heard.text)
+                    talk(heard.text, emptyList(), spoken = true)
                 }
 
                 is Heard.Nothing -> {
                     busy = false
-                    status = heard.reason
+                    // A chained turn that hears nothing ends the exchange rather than
+                    // holding the microphone open waiting for a room that has gone quiet
+                    status = if (chained) "Aquí sigo si quieres seguir." else heard.reason
                 }
             }
         }
@@ -416,6 +446,12 @@ class Session(private val scope: CoroutineScope) {
     }
 
     private companion object {
+        /** How often to check whether she has stopped talking. */
+        const val SPEECH_POLL_MS = 120L
+
+        /** A beat between her finishing and the microphone opening. */
+        const val BREATH_MS = 350L
+
         /** Assumed song length until the real one has been measured. */
         const val UNKNOWN_LENGTH_SECONDS = 300.0
 
