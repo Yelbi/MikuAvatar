@@ -22,7 +22,12 @@ private data class ActiveWindow(
  * Only the window class is looked at, never the title: the class says "a browser", the title
  * says which page, and she has no business reading that over anyone's shoulder.
  */
-class Awareness(private val startedAt: Long = System.currentTimeMillis()) {
+class Awareness(
+    private val startedAt: Long = System.currentTimeMillis(),
+    /** Injected so the hour can be tested without waiting for it. */
+    private val clock: () -> LocalTime = { LocalTime.now() },
+    private val now: () -> Long = { System.currentTimeMillis() },
+) {
 
     private val hyprctl: String? = which("hyprctl")
     private val json = Json { ignoreUnknownKeys = true }
@@ -40,7 +45,7 @@ class Awareness(private val startedAt: Long = System.currentTimeMillis()) {
         forHowLongYouHaveBeenAtIt()?.let { add(it) }
     }
 
-    private fun forTheHour(): List<String> = when (LocalTime.now().hour) {
+    internal fun forTheHour(): List<String> = when (clock().hour) {
         in 5..11 -> listOf(
             "Buenos días. ¿Has desayunado o vas directo al ordenador?",
             "Qué temprano. Yo aún estoy despertando.",
@@ -87,8 +92,8 @@ class Awareness(private val startedAt: Long = System.currentTimeMillis()) {
         else -> null
     }
 
-    private fun forHowLongYouHaveBeenAtIt(): String? {
-        val hours = (System.currentTimeMillis() - startedAt) / 3_600_000
+    internal fun forHowLongYouHaveBeenAtIt(): String? {
+        val hours = (now() - startedAt) / 3_600_000
         return when {
             hours >= 4 -> "Llevamos $hours horas aquí. Levántate un momento, anda."
             hours >= 2 -> "Ya van $hours horas. ¿Un descanso?"
