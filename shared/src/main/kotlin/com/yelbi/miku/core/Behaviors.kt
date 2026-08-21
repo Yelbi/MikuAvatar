@@ -278,17 +278,32 @@ class Speaking(val text: String) : Behavior() {
  * The length comes from the platform, because only the platform knows how long the track it is
  * playing actually runs. [Singing] can also be cut short with `AvatarEngine.stopSinging`.
  */
-class Singing(private val duration: Int) : Behavior() {
+class Singing(private val duration: Int, hold: Int = DEFAULT_HOLD) : Behavior() {
     override val animation = Animation(
         frames(
             Sprite.SING_0, Sprite.SING_1, Sprite.SING_2,
             Sprite.SING_3, Sprite.SING_4, Sprite.SING_5,
-            hold = 8,
+            hold = hold.coerceIn(2, 30),
         ),
     )
 
     override fun step(avatar: Avatar, environment: Environment, random: Random): Behavior? =
         if (age >= duration) pickIdle(random, environment) else null
+
+    companion object {
+        /** Used when the tempo of the track is unknown. */
+        const val DEFAULT_HOLD = 8
+
+        /** Two poses per beat: enough to read as moving to the music without blurring. */
+        const val POSES_PER_BEAT = 2
+
+        /** How long to hold each pose so the cycle lands on the beat of a [bpm] track. */
+        fun holdFor(bpm: Double): Int {
+            if (bpm <= 0) return DEFAULT_HOLD
+            val ticksPerBeat = 60_000.0 / bpm / Physics.TICK_MS
+            return (ticksPerBeat / POSES_PER_BEAT).toInt().coerceAtLeast(2)
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

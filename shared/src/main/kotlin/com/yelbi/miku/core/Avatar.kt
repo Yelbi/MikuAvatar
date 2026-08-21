@@ -177,10 +177,11 @@ class AvatarEngine(
      * The caller supplies the length because only it knows how long the track runs; use
      * [stopSinging] if the music ends sooner than expected.
      */
-    fun sing(seconds: Double) {
+    fun sing(seconds: Double, bpm: Double? = null) {
         if (avatar.held) return
         val ticks = (seconds * 1000 / Physics.TICK_MS).toInt().coerceAtLeast(1)
-        avatar.switchTo(Singing(ticks))
+        val hold = bpm?.let { Singing.holdFor(it) } ?: Singing.DEFAULT_HOLD
+        avatar.switchTo(Singing(ticks, hold))
     }
 
     /** Ends a performance early, for instance when playback stops. */

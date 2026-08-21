@@ -4,8 +4,64 @@ import java.io.File
 import java.util.Locale
 import kotlin.random.Random
 
+/** One timed line of a song. */
+data class LyricLine(val at: Double, val text: String)
+
+/**
+ * The words of a song, with the moment each line lands.
+ *
+ * Read from an `.lrc` file sitting next to the track, which is how lyrics are usually kept.
+ * Without one she still sings; there is just nothing to put in the bubble.
+ */
+class Lyrics(lines: List<LyricLine>) {
+    val lines: List<LyricLine> = lines.sortedBy { it.at }
+
+    /** The line that should be showing [seconds] into the song, if any. */
+    fun at(seconds: Double): String? =
+        lines.lastOrNull { it.at <= seconds + LOOK_AHEAD }?.text
+
+    val isEmpty: Boolean get() = lines.isEmpty()
+
+    companion object {
+        /** Lines land better a moment early than a moment late. */
+        private const val LOOK_AHEAD = 0.25
+
+        private val TIMESTAMP = Regex("""\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?]""")
+
+        /** Parses an `.lrc`, ignoring the metadata tags it may carry. */
+        fun parse(content: String): Lyrics {
+            val lines = mutableListOf<LyricLine>()
+
+            content.lineSequence().forEach { raw ->
+                val stamps = TIMESTAMP.findAll(raw).toList()
+                if (stamps.isEmpty()) return@forEach
+
+                val text = raw.substring(stamps.last().range.last + 1).trim()
+                if (text.isEmpty()) return@forEach
+
+                // A line can carry several timestamps when it repeats in the song
+                stamps.forEach { stamp ->
+                    val (minutes, seconds, fraction) = stamp.destructured
+                    val hundredths = fraction.padEnd(2, '0').take(2).toIntOrNull() ?: 0
+                    lines += LyricLine(
+                        at = minutes.toInt() * 60 + seconds.toInt() + hundredths / 100.0,
+                        text = text,
+                    )
+                }
+            }
+            return Lyrics(lines)
+        }
+
+        /** The `.lrc` beside [track], if there is one. */
+        fun beside(track: File): Lyrics? {
+            val sidecar = File(track.parentFile, track.nameWithoutExtension + ".lrc")
+            return if (sidecar.isFile) parse(sidecar.readText()) else null
+        }
+    }
+}
+
 /** Something she can sing: a track the user dropped in, ready to play. */
-data class Song(val title: String, val file: File)
+data class Song(val title: String, val file: File, val lyrics: Lyrics? = null)
 
 /**
  * The songs available to her.
@@ -23,7 +79,7 @@ class Songbook(private val directory: File) {
         directory.listFiles()
             ?.filter { it.isFile && it.extension.lowercase() in PLAYABLE }
             ?.sortedBy { it.name }
-            ?.map { Song(title = prettify(it.nameWithoutExtension), file = it) }
+            ?.map { Song(prettify(it.nameWithoutExtension), it, Lyrics.beside(it)) }
             .orEmpty()
 
     /** A track at random, or null when the folder is empty. */

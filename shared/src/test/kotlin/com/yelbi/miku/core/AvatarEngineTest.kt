@@ -226,3 +226,26 @@ class AvatarEngineTest {
         assertEquals(50, files.size)
     }
 }
+
+class SingingTempoTest {
+
+    @Test
+    fun `faster songs hold each pose for less time`() {
+        val slow = Singing.holdFor(90.0)
+        val quick = Singing.holdFor(180.0)
+        assertTrue(quick < slow, "180 bpm should move twice as fast as 90")
+    }
+
+    @Test
+    fun `the cycle lands on the beat`() {
+        // 120 bpm is half a second a beat, which is 12.5 ticks at 40 ms
+        assertEquals(6, Singing.holdFor(120.0))
+    }
+
+    @Test
+    fun `nonsense tempos fall back instead of freezing or flickering`() {
+        assertEquals(Singing.DEFAULT_HOLD, Singing.holdFor(0.0))
+        assertEquals(Singing.DEFAULT_HOLD, Singing.holdFor(-40.0))
+        assertTrue(Singing.holdFor(10_000.0) >= 2)
+    }
+}

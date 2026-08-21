@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -31,6 +32,7 @@ import androidx.compose.ui.window.ApplicationScope
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.rememberCoroutineScope
 import com.yelbi.miku.brain.BrainConfigLoader
 import com.yelbi.miku.brain.MIKU_GREETING
@@ -38,6 +40,7 @@ import com.yelbi.miku.brain.Document
 import com.yelbi.miku.brain.MikuBrain
 import com.yelbi.miku.brain.Reply
 import com.yelbi.miku.brain.SingRequest
+import com.yelbi.miku.brain.Song
 import com.yelbi.miku.brain.Songbook
 import com.yelbi.miku.core.AvatarEngine
 import com.yelbi.miku.core.Physics
@@ -45,6 +48,8 @@ import com.yelbi.miku.core.Point
 import com.yelbi.miku.core.Sprite
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import java.awt.MenuItem
 import java.awt.PopupMenu
@@ -94,22 +99,74 @@ fun main() = application {
     }
 
     /**
-     * Puts on a song: one of the user's tracks if the folder has any, and an improvised verse
-     * if it does not, so asking her to sing works before anything has been added.
+     * The rest of tonight's setlist, and what is on stage right now.
+     *
+     * A concert is a queue rather than one track at a time: she announces each song, sings it
+     * through, says something between numbers and moves on, which is most of what separates a
+     * performance from a file being played.
+     */
+    val setlist = remember { mutableStateListOf<Song>() }
+    var onStage by remember { mutableStateOf<Song?>(null) }
+
+    fun endConcert(closing: String?) {
+        onStage = null
+        setlist.clear()
+        stage.stop()
+        engine.stopSinging()
+        banner = null
+        closing?.let { engine.say(it) }
+    }
+
+    fun playNext() {
+        val next = setlist.removeFirstOrNull()
+        if (next == null) {
+            endConcert(CONCERT_CLOSERS.random())
+            return
+        }
+
+        onStage = next
+        banner = "♪ ${next.title}"
+        status = "Cantando ${next.title}"
+
+        val started = stage.play(next.file) {
+            // Playback thread: hand the next song back to the UI side
+            scope.launch {
+                if (onStage != null) {
+                    delay(BETWEEN_SONGS_MS)
+                    playNext()
+                }
+            }
+        }
+
+        if (!started) {
+            status = "No hay salida de audio para reproducir ${next.title}"
+            endConcert(null)
+            return
+        }
+
+        // Start moving straight away, then tighten to the real tempo once it is known
+        engine.sing(UNKNOWN_LENGTH_SECONDS)
+        scope.launch {
+            val track = withContext(Dispatchers.IO) { stage.analyse(next.file) }
+            if (onStage === next && stage.isPlaying) {
+                val left = (track.duration ?: UNKNOWN_LENGTH_SECONDS) - stage.elapsed
+                engine.sing(left.coerceAtLeast(1.0), track.bpm)
+            }
+        }
+    }
+
+    /**
+     * Puts on a show: the whole folder, shuffled. With no tracks she improvises a verse
+     * instead, so asking her to sing works before anything has been added.
      */
     fun perform() {
         stage.stop()
-        val track = songbook.pick()
+        val tracks = songbook.songs()
 
-        if (track != null) {
-            val seconds = stage.play(track.file) { engine.stopSinging(); banner = null }
-            if (seconds == null) {
-                status = "No pude reproducir ${track.title}"
-                return
-            }
-            engine.sing(seconds)
-            banner = "♪ ${track.title}"
-            status = "Cantando ${track.title}"
+        if (tracks.isNotEmpty()) {
+            setlist.clear()
+            setlist.addAll(tracks.shuffled())
+            playNext()
             return
         }
 
@@ -231,6 +288,9 @@ fun main() = application {
                 })
                 addSeparator()
                 add(MenuItem("Que cante").apply { addActionListener { perform() } })
+                add(MenuItem("Parar la música").apply {
+                    addActionListener { endConcert(null) }
+                })
                 add(MenuItem("Que diga algo").apply {
                     addActionListener { engine.say(SMALL_TALK.random()) }
                 })
@@ -254,6 +314,11 @@ fun main() = application {
 
                 val avatar = engine.avatar
                 frame = avatar.frame
+
+                // While a track plays, the bubble follows its lyrics
+                onStage?.let { song ->
+                    banner = song.lyrics?.at(stage.elapsed) ?: "♪ ${song.title}"
+                }
 
                 val line = banner ?: engine.speech
                 if (line != speech) {
@@ -409,3 +474,16 @@ private const val TICKS_BEFORE_GREETING = 75
 
 /** Roughly how long an improvised verse takes to sing, per character. */
 private const val SECONDS_PER_CHARACTER = 0.12
+
+/** Assumed song length until the real one has been measured. */
+private const val UNKNOWN_LENGTH_SECONDS = 300.0
+
+/** A breath between numbers, as at any concert. */
+private const val BETWEEN_SONGS_MS = 2_500L
+
+/** What she says when the setlist runs out. */
+private val CONCERT_CLOSERS = listOf(
+    "¡Gracias por escucharme! 🎤",
+    "Se acabó el concierto… ¿otra ronda?",
+    "Uf, me he quedado sin voz. ¡Ha estado genial!",
+)

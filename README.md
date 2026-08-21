@@ -112,6 +112,23 @@ Check the whole chain without launching her:
 ./gradlew :desktop:brainCheck -Pargs="¿Qué ves?|/ruta/foto.png"  # with a picture
 ```
 
+## Concerts
+
+Asking her to sing starts a setlist rather than a track: the folder is shuffled, each song is
+announced in her bubble, and she carries on to the next after a pause. The request is matched in
+the app rather than left to the model, because it has to change what the app *does* — start
+audio, run the animation — and not merely what she replies.
+
+* **Songs** live in `~/.local/share/miku-songs`. Nothing is bundled; her repertoire is a matter
+  of taste, and someone else's music is not ours to give away. `./miku.sh --songs` says what she
+  has. With the folder empty she improvises a verse instead, so the feature works from the first
+  run.
+* **Lyrics** come from an `.lrc` beside the track, and appear in the bubble in time with it.
+* **Tempo** is measured from the audio by `scripts/tempo.py` — the onset envelope autocorrelated
+  over the plausible beat range — and her animation is held to it, so she moves to the song
+  rather than at a fixed speed. Playback starts first and the analysis catches up, since a
+  couple of silent seconds before the music is the wrong place to spend them.
+
 ## What the engine does
 
 `AvatarEngine.tick()` runs every 40 ms. It advances the current `Behavior`, which either keeps

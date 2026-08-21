@@ -57,3 +57,51 @@ class SongsTest {
         ).forEach { assertFalse(SingRequest.isAsking(it), "no debería reconocer: $it") }
     }
 }
+
+class LyricsTest {
+
+    private val sample = """
+        [ti:Prueba]
+        [ar:Miku]
+        [00:05.00]Primera línea
+        [00:12.50]Segunda línea
+        [01:03.25]Tercera línea
+    """.trimIndent()
+
+    @Test
+    fun `timestamps become seconds`() {
+        val lyrics = Lyrics.parse(sample)
+        assertEquals(3, lyrics.lines.size)
+        assertEquals(5.0, lyrics.lines[0].at)
+        assertEquals(12.5, lyrics.lines[1].at)
+        assertEquals(63.25, lyrics.lines[2].at)
+    }
+
+    @Test
+    fun `the line showing is the last one that has started`() {
+        val lyrics = Lyrics.parse(sample)
+        assertNull(lyrics.at(0.0))
+        assertEquals("Primera línea", lyrics.at(6.0))
+        assertEquals("Segunda línea", lyrics.at(20.0))
+        assertEquals("Tercera línea", lyrics.at(300.0))
+    }
+
+    @Test
+    fun `metadata tags are not sung`() {
+        val lyrics = Lyrics.parse(sample)
+        assertTrue(lyrics.lines.none { it.text.startsWith("[") })
+    }
+
+    @Test
+    fun `a line repeated at several times appears at each of them`() {
+        val lyrics = Lyrics.parse("[00:10.00][00:40.00]Estribillo")
+        assertEquals(2, lyrics.lines.size)
+        assertEquals("Estribillo", lyrics.at(11.0))
+        assertEquals("Estribillo", lyrics.at(41.0))
+    }
+
+    @Test
+    fun `a file without timestamps yields nothing`() {
+        assertTrue(Lyrics.parse("solo texto suelto\nsin marcas").isEmpty)
+    }
+}
