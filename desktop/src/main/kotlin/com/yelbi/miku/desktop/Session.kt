@@ -49,7 +49,7 @@ class Session(private val scope: CoroutineScope) {
     private var here: Point? = null
 
     val environment = DesktopEnvironment { here }
-    val sprites: SpriteCache = SpriteCache.load()
+    val sprites: SpriteCache = SpriteCache.load(environment.spriteScale)
 
     val engine: AvatarEngine = run {
         val area = environment.screen
