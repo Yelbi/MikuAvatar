@@ -111,7 +111,7 @@ class Landing : Behavior() {
     )
 
     override fun step(avatar: Avatar, environment: Environment, random: Random): Behavior? =
-        if (animation.isFinished(age)) pickIdle(random, environment) else null
+        if (animation.isFinished(age)) pickIdle(random, environment, avatar) else null
 }
 
 // ---------------------------------------------------------------------------
@@ -123,7 +123,7 @@ class Standing(private val duration: Int) : Behavior() {
     override val animation = idlePose
 
     override fun step(avatar: Avatar, environment: Environment, random: Random): Behavior? =
-        if (age >= duration) pickIdle(random, environment) else null
+        if (age >= duration) pickIdle(random, environment, avatar) else null
 
     companion object {
         fun random(random: Random) = Standing(random.nextInt(25, 100))
@@ -142,7 +142,7 @@ class Sitting(private val duration: Int) : Behavior() {
     )
 
     override fun step(avatar: Avatar, environment: Environment, random: Random): Behavior? =
-        if (age >= duration) pickIdle(random, environment) else null
+        if (age >= duration) pickIdle(random, environment, avatar) else null
 
     companion object {
         fun random(random: Random) = Sitting(random.nextInt(150, 400))
@@ -156,7 +156,7 @@ class Eating(private val duration: Int) : Behavior() {
     )
 
     override fun step(avatar: Avatar, environment: Environment, random: Random): Behavior? =
-        if (age >= duration) pickIdle(random, environment) else null
+        if (age >= duration) pickIdle(random, environment, avatar) else null
 
     companion object {
         fun random(random: Random) = Eating(random.nextInt(140, 320))
@@ -170,7 +170,7 @@ class Cheering(private val duration: Int) : Behavior() {
     )
 
     override fun step(avatar: Avatar, environment: Environment, random: Random): Behavior? =
-        if (age >= duration) pickIdle(random, environment) else null
+        if (age >= duration) pickIdle(random, environment, avatar) else null
 
     companion object {
         fun random(random: Random) = Cheering(random.nextInt(60, 140))
@@ -205,7 +205,7 @@ class Walking(
         }
         avatar.position = Point(x, avatar.position.y)
 
-        return if (age >= duration) pickIdle(random, environment) else null
+        return if (age >= duration) pickIdle(random, environment, avatar) else null
     }
 
     companion object {
@@ -300,7 +300,7 @@ class Speaking(val text: String) : Behavior() {
     private val duration: Int = ticksToRead(text)
 
     override fun step(avatar: Avatar, environment: Environment, random: Random): Behavior? =
-        if (age >= duration) pickIdle(random, environment) else null
+        if (age >= duration) pickIdle(random, environment, avatar) else null
 
     companion object {
         /** Roughly how long a line stays up: a reading pace, with a floor for very short lines. */
@@ -327,7 +327,7 @@ class Singing(private val duration: Int, hold: Int = DEFAULT_HOLD) : Behavior() 
     )
 
     override fun step(avatar: Avatar, environment: Environment, random: Random): Behavior? =
-        if (age >= duration) pickIdle(random, environment) else null
+        if (age >= duration) pickIdle(random, environment, avatar) else null
 
     companion object {
         /** Used when the tempo of the track is unknown. */
@@ -353,7 +353,11 @@ class Singing(private val duration: Int, hold: Int = DEFAULT_HOLD) : Behavior() 
  * Picks the next idle behaviour, weighted the way Shimeji's Frequency attribute works: a
  * higher weight is drawn more often, and the weights need not add up to anything in particular.
  */
-internal fun pickIdle(random: Random, environment: Environment): Behavior {
+internal fun pickIdle(random: Random, environment: Environment, avatar: Avatar): Behavior {
+    // Told to stay put, she does exactly that: sitting wherever she was left, which is the
+    // whole point of asking her not to walk across what you are reading
+    if (avatar.stayPut) return Sitting.random(random)
+
     val choices = mutableListOf<Pair<Int, (Random) -> Behavior>>(
         32 to { r -> Walking.randomWalk(r) },
         14 to { r -> Walking.randomRun(r) },
@@ -363,9 +367,10 @@ internal fun pickIdle(random: Random, environment: Environment): Behavior {
         12 to { r -> Eating.random(r) },
     )
 
-    // Only offer small talk when there is something to say and nothing else is playing
+    // Only offer small talk when there is something to say, nothing else is playing, and she
+    // has not been asked to keep quiet
     val lines = environment.smallTalk
-    if (lines.isNotEmpty() && !environment.otherAudioPlaying) {
+    if (lines.isNotEmpty() && !environment.otherAudioPlaying && !avatar.isQuiet) {
         choices += 8 to { r: Random -> Speaking(lines[r.nextInt(lines.size)]) }
     }
 

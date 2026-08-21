@@ -16,6 +16,10 @@
 #   ./miku.sh --listen     la pone a escuchar por el micro
 #   ./miku.sh --sing       que empiece a cantar
 #   ./miku.sh --stop-song  que pare la música
+#   ./miku.sh --sit        que se siente y deje de moverse
+#   ./miku.sh --roam       que vuelva a moverse
+#   ./miku.sh --hush       que deje de hablar sola
+#   ./miku.sh --speak      que vuelva a hablar sola
 #   ./miku.sh --songs      dónde poner sus canciones y cuáles tiene
 #   ./miku.sh --voice      lista o prueba voces:  --voice <nombre> [tono]
 #   ./miku.sh --voice-list [ruta]     recorre el catálogo de voces de piper
@@ -106,7 +110,7 @@ case "${1:-}" in
         exit 0
         ;;
 
-    --menu|--sing|--stop-song|--listen|--chat)
+    --menu|--sing|--stop-song|--listen|--chat|--sit|--roam|--hush|--speak)
         # Se lo mandamos a la instancia que ya corre, por su socket de control.
         # Así el compositor puede atarlo a una tecla: él sabe de teclas, ella no.
         case "$1" in
@@ -115,6 +119,10 @@ case "${1:-}" in
             --stop-song)  CMD=stop ;;
             --listen)     CMD=listen ;;
             --chat)       CMD=chat ;;
+            --sit)        CMD=sit ;;
+            --roam)       CMD=roam ;;
+            --hush)       CMD=hush ;;
+            --speak)      CMD=speak ;;
         esac
         python3 - "$CMD" <<'PY'
 import os, socket, sys

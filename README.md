@@ -145,6 +145,20 @@ geometry and the compositor is the only thing that can answer. Elsewhere she sim
 ledges and keeps to the floor. When the window closes or moves away she drops; when it is
 merely nudged she rides along.
 
+## Getting her out of the way
+
+Two switches in her menu, for when she is charming but you are working:
+
+* **Quieta, sin moverse** — she sits and stays where she is. Still draggable: the point is not
+  to pin her down but to stop her walking across whatever you are reading. Put her wherever
+  suits and she stays there.
+* **Callada** — she stops starting conversations. Anything you ask her is still answered:
+  being asked not to interrupt is not the same as being asked to shut up. **Callada un rato…**
+  does the same with a timer, after which she comes back on her own.
+
+Both work by asking too — "siéntate", "no te muevas", "déjame trabajar", "cállate 30 minutos" —
+and from the keyboard with `--sit`, `--roam`, `--hush` and `--speak`.
+
 ## Driving her from the keyboard
 
 A Wayland compositor will not hand a global hotkey to an application, and hers is a focusless

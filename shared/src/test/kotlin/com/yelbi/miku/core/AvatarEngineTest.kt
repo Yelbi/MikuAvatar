@@ -3,6 +3,7 @@ package com.yelbi.miku.core
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class AvatarEngineTest {
@@ -329,5 +330,111 @@ class PerchingTest {
 
         assertTrue(engine.avatar.behavior is Perched, "a nudged window is the same window")
         assertEquals(530f, engine.avatar.position.y)
+    }
+}
+
+class StayingPutTest {
+
+    private val screen = Bounds(left = 0, top = 0, right = 1920, bottom = 1080)
+
+    private class World(
+        override val screen: Bounds,
+        override val smallTalk: List<String> = listOf("Hola", "¿Qué tal?"),
+        override var pointer: Point? = null,
+        override val spriteScale: Float = 4f,
+    ) : Environment
+
+    @Test
+    fun `told to stay put she stops walking off`() {
+        val engine = AvatarEngine(World(screen), Point(960f, 1080f), Random(1))
+        engine.settle()
+
+        val startedAt = engine.avatar.position.x
+        repeat(4_000) { engine.tick() }
+
+        assertEquals(startedAt, engine.avatar.position.x, "no debería haberse movido")
+        assertTrue(engine.isSettled)
+    }
+
+    @Test
+    fun `she can still be put somewhere else and stays there too`() {
+        val world = World(screen)
+        val engine = AvatarEngine(world, Point(300f, 1080f), Random(2))
+        engine.settle()
+
+        world.pointer = Point(1500f, 900f)
+        engine.startDrag()
+        repeat(5) { engine.tick() }
+        engine.endDrag(Point(0f, 0f))
+        repeat(2_000) { engine.tick() }
+
+        assertEquals(1500f, engine.avatar.position.x, "debería quedarse donde la dejaron")
+    }
+
+    @Test
+    fun `letting her roam again gets her moving`() {
+        val engine = AvatarEngine(World(screen), Point(960f, 1080f), Random(3))
+        engine.settle()
+        repeat(500) { engine.tick() }
+        val whileSettled = engine.avatar.position.x
+
+        engine.settle(false)
+        repeat(4_000) { engine.tick() }
+
+        assertTrue(engine.avatar.position.x != whileSettled, "debería haberse movido otra vez")
+    }
+}
+
+class KeepingQuietTest {
+
+    private val screen = Bounds(left = 0, top = 0, right = 1920, bottom = 1080)
+
+    private class World(
+        override val screen: Bounds,
+        override val smallTalk: List<String> = listOf("Hola"),
+        override val pointer: Point? = null,
+        override val spriteScale: Float = 4f,
+    ) : Environment
+
+    @Test
+    fun `hushed she keeps her thoughts to herself`() {
+        val engine = AvatarEngine(World(screen), Point(960f, 0f), Random(4))
+        engine.hush()
+
+        repeat(8_000) {
+            engine.tick()
+            assertNull(engine.speech, "no debería hablar sola estando callada")
+        }
+    }
+
+    @Test
+    fun `being asked not to interrupt is not being asked to shut up`() {
+        val engine = AvatarEngine(World(screen), Point(960f, 1080f), Random(5))
+        engine.hush()
+
+        engine.say("Me han preguntado algo")
+        assertEquals("Me han preguntado algo", engine.speech)
+    }
+
+    @Test
+    fun `quiet for a while, then she comes back`() {
+        val engine = AvatarEngine(World(screen), Point(960f, 1080f), Random(6))
+        engine.hush(seconds = 2)
+
+        assertTrue(engine.isQuiet)
+        repeat(51) { engine.tick() }   // 2 s at 40 ms a tick
+        assertTrue(!engine.isQuiet, "debería volver a hablar sola")
+    }
+
+    @Test
+    fun `told to be quiet indefinitely she stays that way`() {
+        val engine = AvatarEngine(World(screen), Point(960f, 1080f), Random(7))
+        engine.hush()
+
+        repeat(10_000) { engine.tick() }
+        assertTrue(engine.isQuiet)
+
+        engine.unhush()
+        assertTrue(!engine.isQuiet)
     }
 }

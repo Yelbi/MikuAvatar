@@ -23,6 +23,7 @@ import com.yelbi.miku.core.Point
 import com.yelbi.miku.core.Sprite
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import java.awt.CheckboxMenuItem
 import java.awt.Menu
 import java.awt.MenuItem
 import java.awt.PopupMenu
@@ -59,8 +60,8 @@ fun main() = application {
         focusable = false,
     ) {
         // The AWT popup has to hang off a real component, so it is built once the window exists
-        val menu = remember { buildMenu(session) }
-        LaunchedEffect(menu) { window.add(menu) }
+        val menu = remember { Controls(session) }
+        LaunchedEffect(menu) { window.add(menu.popup) }
 
         // Bound to a key by the compositor: a focusless window never sees a key press itself
         LaunchedEffect(Unit) {
@@ -69,13 +70,17 @@ fun main() = application {
                     when (command) {
                         "menu" -> {
                             val at = session.environment.pointer ?: session.engine.avatar.position
-                            menu.show(window, (at.x - window.x).toInt(), (at.y - window.y).toInt())
+                            menu.showAt(window, (at.x - window.x).toInt(), (at.y - window.y).toInt())
                         }
 
                         "sing" -> session.perform()
                         "stop" -> session.endConcert()
                         "listen" -> session.listen()
                         "chat" -> session.chatOpen = true
+                        "sit" -> session.settle(true)
+                        "roam" -> session.settle(false)
+                        "hush" -> session.hush(null)
+                        "speak" -> session.unhush()
                         "quit" -> exitProcess(0)
                     }
                 }
@@ -136,7 +141,7 @@ fun main() = application {
                         when (event.type) {
                             PointerEventType.Press ->
                                 if (event.buttons.isSecondaryPressed) {
-                                    menu.show(window, 0, 0)
+                                    menu.showAt(window, 0, 0)
                                 } else {
                                     fling.velocity = Point(0f, 0f)
                                     session.engine.startDrag()
@@ -184,32 +189,73 @@ fun main() = application {
     }
 }
 
-/** Her right-click menu, and everything the compositor can trigger by key. */
-private fun buildMenu(session: Session): PopupMenu = PopupMenu().apply {
-    add(MenuItem("Hablar con Miku").apply { addActionListener { session.chatOpen = true } })
-    add(MenuItem("Escuchar por el micro").apply { addActionListener { session.listen() } })
-    addSeparator()
+/**
+ * Her right-click menu.
+ *
+ * A class rather than a function because two of the entries are switches, and a switch has to
+ * show the state it is actually in — the menu is built once but read many times.
+ */
+private class Controls(private val session: Session) {
 
-    add(MenuItem("Que cante").apply { addActionListener { session.perform() } })
-    session.songs().takeIf { it.isNotEmpty() }?.let { available ->
+    private val still = CheckboxMenuItem("Quieta, sin moverse").apply {
+        addItemListener { session.settle(state) }
+    }
+
+    private val silent = CheckboxMenuItem("Callada").apply {
+        addItemListener { if (state) session.hush(null) else session.unhush() }
+    }
+
+    val popup: PopupMenu = PopupMenu().apply {
+        add(MenuItem("Hablar con Miku").apply { addActionListener { session.chatOpen = true } })
+        add(MenuItem("Escuchar por el micro").apply { addActionListener { session.listen() } })
+        addSeparator()
+
+        add(still)
+        add(silent)
         add(
-            Menu("Cantar…").apply {
-                available.forEach { song ->
-                    add(MenuItem(song.title).apply { addActionListener { session.perform(song) } })
+            Menu("Callada un rato…").apply {
+                listOf(15 to "15 minutos", 30 to "30 minutos", 60 to "1 hora").forEach { (m, label) ->
+                    add(MenuItem(label).apply { addActionListener { session.hush(m * 60) } })
                 }
             },
         )
-    }
-    add(MenuItem("Parar la música").apply { addActionListener { session.endConcert() } })
+        addSeparator()
 
-    add(MenuItem("Que diga algo").apply { addActionListener { session.say(SMALL_TALK.random()) } })
-    add(
-        MenuItem("Seguir el cursor").apply {
-            addActionListener { session.engine.followPointer() }
-        },
-    )
-    addSeparator()
-    add(MenuItem("Salir").apply { addActionListener { session.shutdown(); exitProcess(0) } })
+        add(MenuItem("Que cante").apply { addActionListener { session.perform() } })
+        session.songs().takeIf { it.isNotEmpty() }?.let { available ->
+            add(
+                Menu("Cantar…").apply {
+                    available.forEach { song ->
+                        add(
+                            MenuItem(song.title).apply {
+                                addActionListener { session.perform(song) }
+                            },
+                        )
+                    }
+                },
+            )
+        }
+        add(MenuItem("Parar la música").apply { addActionListener { session.endConcert() } })
+        add(
+            MenuItem("Que diga algo").apply {
+                addActionListener { session.say(SMALL_TALK.random()) }
+            },
+        )
+        add(
+            MenuItem("Seguir el cursor").apply {
+                addActionListener { session.engine.followPointer() }
+            },
+        )
+        addSeparator()
+        add(MenuItem("Salir").apply { addActionListener { session.shutdown(); exitProcess(0) } })
+    }
+
+    /** Shows the menu with its switches reflecting how she actually is right now. */
+    fun showAt(window: java.awt.Component, x: Int, y: Int) {
+        still.state = session.settled
+        silent.state = session.quiet
+        popup.show(window, x, y)
+    }
 }
 
 /**

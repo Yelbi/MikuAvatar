@@ -58,6 +58,28 @@ class Avatar(start: Point) {
     /** Set while the user is holding her, which suspends the normal behaviour loop. */
     var held: Boolean = false
 
+    /**
+     * She stays where she is put instead of wandering the screen.
+     *
+     * Still draggable — the point is not to pin her down but to stop her walking across
+     * whatever you are reading.
+     */
+    var stayPut: Boolean = false
+
+    /**
+     * Ticks left before she starts conversations of her own again.
+     *
+     * [QUIET_INDEFINITELY] means until told otherwise. Answering a direct question is never
+     * affected: being asked not to interrupt is not the same as being asked to shut up.
+     */
+    var quietTicks: Int = 0
+
+    val isQuiet: Boolean get() = quietTicks != 0
+
+    companion object {
+        const val QUIET_INDEFINITELY = -1
+    }
+
     var behavior: Behavior = Falling()
         private set
 
@@ -121,6 +143,8 @@ class AvatarEngine(
     val avatar = Avatar(start)
 
     fun tick() {
+        if (avatar.quietTicks > 0) avatar.quietTicks--
+
         val next = avatar.behavior.advance(avatar, environment, random)
         if (next != null) {
             avatar.switchTo(next)
@@ -246,6 +270,48 @@ class AvatarEngine(
 
     /** Whether she is mid-song. */
     val isSinging: Boolean get() = avatar.behavior is Singing
+
+    /**
+     * Has her sit down and stay put, or lets her wander again.
+     *
+     * Sitting takes effect at the next decision rather than snapping her down mid-stride,
+     * which looks like a decision instead of a glitch.
+     */
+    fun settle(stay: Boolean = true) {
+        avatar.stayPut = stay
+        if (stay && avatar.behavior is Walking) {
+            avatar.switchTo(Sitting.random(random))
+        }
+    }
+
+    val isSettled: Boolean get() = avatar.stayPut
+
+    /**
+     * Stops her starting conversations for [seconds], or indefinitely when null.
+     *
+     * She will still answer anything asked of her; this only silences the small talk she
+     * comes out with on her own.
+     */
+    fun hush(seconds: Int? = null) {
+        avatar.quietTicks = seconds
+            ?.let { (it * 1000L / Physics.TICK_MS).toInt().coerceAtLeast(1) }
+            ?: Avatar.QUIET_INDEFINITELY
+    }
+
+    /** Lets her chatter again. */
+    fun unhush() {
+        avatar.quietTicks = 0
+    }
+
+    val isQuiet: Boolean get() = avatar.isQuiet
+
+    /** Roughly how long she has left to stay quiet, in seconds; null when she is not. */
+    val quietFor: Int?
+        get() = when {
+            avatar.quietTicks == Avatar.QUIET_INDEFINITELY -> Int.MAX_VALUE
+            avatar.quietTicks > 0 -> (avatar.quietTicks * Physics.TICK_MS / 1000).toInt()
+            else -> null
+        }
 
     /**
      * Set while a track is playing.

@@ -9,6 +9,7 @@ import com.yelbi.miku.brain.Document
 import com.yelbi.miku.brain.Keepsake
 import com.yelbi.miku.brain.MikuBrain
 import com.yelbi.miku.brain.NoteRequest
+import com.yelbi.miku.brain.QuietRequest
 import com.yelbi.miku.brain.Reply
 import com.yelbi.miku.brain.SingRequest
 import com.yelbi.miku.brain.Song
@@ -217,13 +218,54 @@ class Session(private val scope: CoroutineScope) {
 
     // ---------------------------------------------------------------- talking
 
+    // ---------------------------------------------------------------- staying out of the way
+
+    val settled: Boolean get() = engine.isSettled
+    val quiet: Boolean get() = engine.isQuiet
+
+    /** Has her sit down and stay put, or lets her wander again. */
+    fun settle(stay: Boolean) {
+        engine.settle(stay)
+        status = if (stay) "Sentada, sin moverse" else "Otra vez suelta por la pantalla"
+        if (!engine.isQuiet) engine.say(if (stay) "Vale, aquí me quedo." else "¡Libre otra vez!")
+    }
+
+    /** Stops her starting conversations, for a while or until told otherwise. */
+    fun hush(seconds: Int?) {
+        // The acknowledgement goes out before the silence starts, or she would swallow it
+        engine.say(
+            when {
+                seconds == null -> "Vale, me callo. Dime cuando quieras."
+                seconds >= 3600 -> "Callada ${seconds / 3600} h. Si me necesitas, pregúntame."
+                else -> "Callada ${seconds / 60} min. Si me necesitas, pregúntame."
+            },
+        )
+        engine.hush(seconds)
+        status = if (seconds == null) "Callada hasta nuevo aviso" else "Callada un rato"
+    }
+
+    /** Lets her chatter again. */
+    fun unhush() {
+        engine.unhush()
+        status = "Otra vez habladora"
+        engine.say("¡Ya era hora! ¿Qué me he perdido?")
+    }
+
     /** Sends a turn to her brain and lets her answer out loud. */
     fun talk(text: String, files: List<File> = emptyList()) {
-        // Asking for a song, or for silence, has to change what the app does rather than
-        // only what she replies
+        // Asking for a song, for silence, or to be left alone has to change what the app
+        // does rather than only what she replies
         if (files.isEmpty() && onStage != null && SingRequest.isStopping(text)) {
             endConcert("Vale, lo dejo.")
             return
+        }
+        if (files.isEmpty()) {
+            when {
+                QuietRequest.isSettling(text) -> return settle(true)
+                QuietRequest.isRoaming(text) -> return settle(false)
+                QuietRequest.isSpeakingAgain(text) -> return unhush()
+                QuietRequest.isHushing(text) -> return hush(QuietRequest.durationSeconds(text))
+            }
         }
         if (files.isEmpty() && SingRequest.isAsking(text)) {
             perform(songbook.matching(text))
