@@ -29,9 +29,15 @@ object AndroidBrainConfig {
             if (file.isFile) file.inputStream().use { load(it) }
         }
 
-        val key = preferences.getString(KEY, null)?.trim()?.ifEmpty { null }
-            ?: fromFile.getProperty(KEY)?.trim()?.ifEmpty { null }
-            ?: return null
+        val stored = preferences.getString(KEY, null)?.trim()?.ifEmpty { null }
+        val dropped = fromFile.getProperty(KEY)?.trim()?.ifEmpty { null }
+
+        // A key set up over adb is copied into the app's own settings the first time it is
+        // read: the external files directory is cleared by some reinstalls, and losing the
+        // key silently would look like her brain breaking for no reason.
+        if (stored == null && dropped != null) saveKey(context, dropped)
+
+        val key = stored ?: dropped ?: return null
 
         val model = preferences.getString(MODEL, null)?.trim()?.ifEmpty { null }
             ?: fromFile.getProperty(MODEL)?.trim()?.ifEmpty { null }

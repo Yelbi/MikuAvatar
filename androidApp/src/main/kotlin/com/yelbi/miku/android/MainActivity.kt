@@ -26,7 +26,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.yelbi.miku.brain.Document
+import com.yelbi.miku.brain.Keepsake
 import com.yelbi.miku.brain.MikuBrain
+import com.yelbi.miku.brain.NoteRequest
+import com.yelbi.miku.brain.QuietRequest
+import com.yelbi.miku.brain.SingRequest
 import com.yelbi.miku.brain.Reply
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -62,6 +66,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private var brain: MikuBrain? = null
+
+    /** Her long memory, in the app's own storage. */
+    private val keepsake by lazy { Keepsake(java.io.File(filesDir, "memory.json")) }
     private var recognizer: SpeechRecognizer? = null
     private var busy = false
 
@@ -71,18 +78,36 @@ class MainActivity : ComponentActivity() {
 
         // Never let a brain that will not start take the whole app with it: without one she
         // still shows up on screen and walks around, which is most of the point of her.
-        brain = runCatching { AndroidBrainConfig.load(this)?.let { MikuBrain(it) } }
+        brain = runCatching { AndroidBrainConfig.load(this)?.let { MikuBrain(it, keepsake.load()) } }
             .onFailure { status.text = "No pude preparar su cerebro: ${it.message}" }
             .getOrNull()
         requestNotificationPermission()
         refresh()
 
-        // Text shared into the app, or handed over by a shortcut, goes straight to her
-        intent?.getStringExtra(Intent.EXTRA_TEXT)?.let(::send)
+        handle(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        handle(intent)
+    }
+
+    /**
+     * Acts on how the app was opened.
+     *
+     * The overlay service is not exported, so nothing outside the app can start it — which is
+     * right, but it means a shortcut has to come through here. `show` turns her on, and text
+     * shared in goes straight to her.
+     */
+    private fun handle(intent: Intent?) {
+        if (intent == null) return
+
+        if (intent.getBooleanExtra(EXTRA_SHOW, false) && !OverlayService.running) {
+            if (Settings.canDrawOverlays(this)) {
+                OverlayService.start(this)
+                refresh()
+            }
+        }
         intent.getStringExtra(Intent.EXTRA_TEXT)?.let(::send)
     }
 
@@ -190,6 +215,12 @@ class MainActivity : ComponentActivity() {
 
     // ---------------------------------------------------------------- talking
 
+    private fun applyMode(report: String, apply: () -> Unit) {
+        apply()
+        input.setText("")
+        status.text = report
+    }
+
     private fun refreshAttachments() {
         attachmentLine.text = if (pending.isEmpty()) {
             ""
@@ -202,6 +233,42 @@ class MainActivity : ComponentActivity() {
         val line = text.trim()
         if (busy) return
         if (line.isEmpty() && pending.isEmpty()) return
+
+        // Asking for a song, for quiet or to be left alone changes what she does, not just
+        // what she replies — so it is matched here rather than left to the model
+        if (pending.isEmpty()) {
+            when {
+                SingRequest.isStopping(line) -> {
+                    OverlayService.stopSong(this)
+                    input.setText("")
+                    status.text = "Música parada"
+                    return
+                }
+
+                SingRequest.isAsking(line) -> {
+                    OverlayService.sing(this, line)
+                    input.setText("")
+                    status.text = if (OverlayService.running) "Cantando" else "Muéstrala para oírla"
+                    return
+                }
+
+                QuietRequest.isSettling(line) -> return applyMode("Sentada, sin moverse") {
+                    OverlayService.settle(this, true)
+                }
+
+                QuietRequest.isRoaming(line) -> return applyMode("Otra vez suelta") {
+                    OverlayService.settle(this, false)
+                }
+
+                QuietRequest.isHushing(line) -> return applyMode("Callada") {
+                    OverlayService.hush(this, true)
+                }
+
+                QuietRequest.isSpeakingAgain(line) -> return applyMode("Otra vez habladora") {
+                    OverlayService.hush(this, false)
+                }
+            }
+        }
 
         val thinking = brain ?: run {
             status.text = "Sin API key. Ponla en ${AndroidBrainConfig.configFile(this).name}"
@@ -217,9 +284,16 @@ class MainActivity : ComponentActivity() {
         pending.clear()
         refreshAttachments()
 
+        // A note she is asked to keep is stored here, not left to the model
+        NoteRequest.extract(line)?.let {
+            thinking.remember(it)
+            keepsake.save(thinking.keepsake())
+        }
+
         lifecycleScope.launch {
             when (val reply = thinking.ask(line, images, documents)) {
                 is Reply.Said -> {
+                    keepsake.save(thinking.keepsake())
                     lastLine.text = reply.text
                     lastLine.setTextColor(Palette.TEXT)
                     status.text = if (OverlayService.running) {
@@ -373,6 +447,9 @@ class MainActivity : ComponentActivity() {
 
     private companion object {
         const val TAG = "Miku"
+
+        /** Set by a shortcut that means "put her on screen". */
+        const val EXTRA_SHOW = "show"
         const val REQUEST_MICROPHONE = 2
         const val REQUEST_NOTIFICATIONS = 1
     }

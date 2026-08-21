@@ -159,6 +159,23 @@ Two switches in her menu, for when she is charming but you are working:
 Both work by asking too — "siéntate", "no te muevas", "déjame trabajar", "cállate 30 minutos" —
 and from the keyboard with `--sit`, `--roam`, `--hush` and `--speak`.
 
+## On the phone
+
+The Android app now carries most of what the desktop does: conversation, photos and documents,
+the microphone, concerts and her memory.
+
+* **Songs** go in the app's own `songs` folder — reachable with
+  `adb push … /sdcard/Android/data/com.yelbi.miku/files/songs/` or any file manager. `.lrc`
+  lyrics work the same as on the desktop, and `MediaPlayer` reports its own position, so they
+  follow the music rather than a stopwatch started alongside it.
+* **Tempo is not measured there.** The desktop works it out by decoding the whole track, which
+  is not a reasonable thing to do to a phone battery, so her singing runs at its default pace.
+* **Her memory** lives in the app's private storage and works exactly as on the desktop.
+* **The microphone** raises the service's declared type only for the length of a turn.
+  Declaring it permanently makes Android refuse to start the service at all unless RECORD_AUDIO
+  is already granted — which takes the whole avatar down over a permission she needs only when
+  someone talks to her.
+
 ## Driving her from the keyboard
 
 A Wayland compositor will not hand a global hotkey to an application, and hers is a focusless

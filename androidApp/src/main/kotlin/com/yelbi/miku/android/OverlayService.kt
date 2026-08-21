@@ -9,6 +9,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ServiceInfo
 import android.os.PowerManager
 import android.graphics.PixelFormat
 import android.media.AudioManager
@@ -26,6 +27,7 @@ import android.view.WindowInsets
 import android.view.WindowManager
 import androidx.core.content.ContextCompat
 import com.yelbi.miku.brain.MikuBrain
+import com.yelbi.miku.brain.Song
 import com.yelbi.miku.brain.spokenForm
 import com.yelbi.miku.brain.Reply
 import com.yelbi.miku.core.AvatarEngine
@@ -60,6 +62,15 @@ class OverlayService : Service() {
     private lateinit var environment: AndroidEnvironment
     private lateinit var layout: WindowManager.LayoutParams
     private lateinit var sprites: SpriteCache
+
+    private lateinit var stage: AndroidStage
+
+    /** Kept so the service's declared type can be changed without rebuilding it. */
+    private var foregroundNotification: Notification? = null
+
+    /** The rest of the setlist, and what is playing. */
+    private val setlist = mutableListOf<Song>()
+    private var onStage: Song? = null
 
     private var bubble: SpeechBubbleView? = null
     private var bubbleLayout: WindowManager.LayoutParams? = null
@@ -123,6 +134,20 @@ class OverlayService : Service() {
                 continuous = intent.getBooleanExtra(EXTRA_ENABLED, false)
                 if (continuous && !conversing) listenAndReply()
             }
+
+            ACTION_SING -> if (::stage.isInitialized) {
+                startConcert(intent.getStringExtra(EXTRA_TEXT))
+            }
+
+            ACTION_STOP_SONG -> if (::stage.isInitialized) endConcert(null)
+
+            ACTION_SETTLE -> if (::engine.isInitialized) {
+                engine.settle(intent.getBooleanExtra(EXTRA_ENABLED, true))
+            }
+
+            ACTION_HUSH -> if (::engine.isInitialized) {
+                if (intent.getBooleanExtra(EXTRA_ENABLED, true)) engine.hush() else engine.unhush()
+            }
         }
         return START_STICKY
     }
@@ -133,6 +158,7 @@ class OverlayService : Service() {
 
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         sprites = SpriteCache.load(this)
+        stage = AndroidStage(this)
         // Pixel art must be scaled by a whole number, so the density is rounded rather than used raw
         scale = max(2f, (resources.displayMetrics.density * SPRITE_ZOOM).roundToInt().toFloat())
 
@@ -248,11 +274,16 @@ class OverlayService : Service() {
             layout.y = (avatar.position.y - Sprite.ANCHOR_Y * scale).toInt()
             windowManager.updateViewLayout(view, layout)
 
-            val line = engine.speech
+            // While a track plays, the bubble follows its lyrics instead of her speech
+            val banner = onStage?.let { song ->
+                song.lyrics?.at(stage.elapsed) ?: "♪ ${song.title}"
+            }
+
+            val line = banner ?: engine.speech
             if (line != lastSpeech) {
                 lastSpeech = line
                 // Stay quiet over music or a video; the bubble still shows what she said
-                if (line != null && voiceReady && !environment.otherAudioPlaying) {
+                if (line != null && banner == null && voiceReady && !environment.otherAudioPlaying) {
                     // The bubble keeps the emoji; reading them aloud ruins the sentence
                     voice?.speak(spokenForm(line), TextToSpeech.QUEUE_FLUSH, null, "miku")
                 }
@@ -307,6 +338,8 @@ class OverlayService : Service() {
      * the next turn by itself, so a conversation does not need a tap per sentence.
      */
     private fun listenAndReply() {
+        // Android only allows recording while the service says it is recording
+        microphoneInUse(true)
         if (conversing) return
 
         val thinking = brain ?: run {
@@ -332,6 +365,7 @@ class OverlayService : Service() {
 
                 override fun onError(error: Int) {
                     conversing = false
+                    microphoneInUse(false)
                     // Silence just ends the conversation; anything else is worth saying
                     if (error != SpeechRecognizer.ERROR_NO_MATCH &&
                         error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT
@@ -348,6 +382,8 @@ class OverlayService : Service() {
 
                     if (heard.isBlank()) {
                         conversing = false
+                        microphoneInUse(false)
+                    microphoneInUse(false)
                         return
                     }
 
@@ -357,6 +393,8 @@ class OverlayService : Service() {
                             is Reply.Failed -> toast(reply.reason)
                         }
                         conversing = false
+                        microphoneInUse(false)
+                    microphoneInUse(false)
 
                         // Wait for her to finish before opening the microphone again, or she
                         // hears herself and answers her own sentence
@@ -449,11 +487,90 @@ class OverlayService : Service() {
             .setOngoing(true)
             .build()
 
-        startForeground(NOTIFICATION_ID, notification)
+        // Start as the plain kind. Declaring the microphone type up front makes Android
+        // refuse to start the service at all unless RECORD_AUDIO is already granted and the
+        // app is in an eligible state — which takes the whole avatar down over a permission
+        // she only needs when someone actually talks to her.
+        startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        foregroundNotification = notification
+    }
+
+    /**
+     * Adds or drops the microphone from the service's declared type.
+     *
+     * Android only lets a foreground service record while it says it is recording, so the
+     * type is raised for the duration of a turn and lowered again afterwards. Failing to
+     * raise it is not fatal: she simply cannot hear from the background.
+     */
+    private fun microphoneInUse(using: Boolean) {
+        val notification = foregroundNotification ?: return
+        if (using && !hasMicrophonePermission()) return
+
+        val types = if (using) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+        } else {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+        }
+        runCatching { startForeground(NOTIFICATION_ID, notification, types) }
+    }
+
+    private fun hasMicrophonePermission(): Boolean =
+        checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+
+    /** Plays the folder, shuffled, or one song asked for by name. */
+    private fun startConcert(request: String?) {
+        val tracks = stage.songbook.songs()
+        if (tracks.isEmpty()) {
+            engine.say("No tengo canciones. Ponlas en la carpeta songs de la app.")
+            return
+        }
+
+        val chosen = request?.let { stage.songbook.matching(it) }
+        setlist.clear()
+        setlist.addAll(tracks.filter { it.file != chosen?.file }.shuffled())
+        chosen?.let { setlist.add(0, it) }
+        playNext()
+    }
+
+    private fun playNext() {
+        val next = setlist.removeFirstOrNull()
+        if (next == null) {
+            endConcert("¡Gracias por escucharme! 🎤")
+            return
+        }
+
+        onStage = next
+        val started = stage.play(next.file) {
+            // MediaPlayer's callback thread: hand the next song back to the avatar's
+            scope.launch {
+                if (onStage != null) {
+                    delay(BETWEEN_SONGS_MS)
+                    playNext()
+                }
+            }
+        }
+
+        if (!started) {
+            endConcert("No pude reproducir ${next.title}.")
+            return
+        }
+        engine.sing()
+    }
+
+    private fun endConcert(closing: String?) {
+        onStage = null
+        setlist.clear()
+        stage.stop()
+        engine.stopSinging()
+        lastSpeech = null
+        closing?.let { engine.say(it) }
     }
 
     override fun onDestroy() {
         running = false
+        if (::stage.isInitialized) stage.stop()
         recognizer?.destroy()
         recognizer = null
         scope.cancel()
@@ -480,6 +597,13 @@ class OverlayService : Service() {
 
         /** Tells a running overlay to speak a line. */
         const val ACTION_SAY = "com.yelbi.miku.SAY"
+        const val ACTION_SING = "com.yelbi.miku.SING"
+        const val ACTION_STOP_SONG = "com.yelbi.miku.STOP_SONG"
+        const val ACTION_SETTLE = "com.yelbi.miku.SETTLE"
+        const val ACTION_HUSH = "com.yelbi.miku.HUSH"
+
+        /** A breath between numbers, as at any concert. */
+        private const val BETWEEN_SONGS_MS = 2_500L
         const val ACTION_SET_CONTINUOUS = "com.yelbi.miku.SET_CONTINUOUS"
         const val EXTRA_TEXT = "text"
         const val EXTRA_ENABLED = "enabled"
@@ -526,6 +650,30 @@ class OverlayService : Service() {
                     },
                 )
             }
+        }
+
+        /** Asks the overlay to sing, optionally a song named in [request]. */
+        fun sing(context: Context, request: String? = null) = command(context, ACTION_SING) {
+            putExtra(EXTRA_TEXT, request)
+        }
+
+        fun stopSong(context: Context) = command(context, ACTION_STOP_SONG) {}
+
+        fun settle(context: Context, stay: Boolean) = command(context, ACTION_SETTLE) {
+            putExtra(EXTRA_ENABLED, stay)
+        }
+
+        fun hush(context: Context, quiet: Boolean) = command(context, ACTION_HUSH) {
+            putExtra(EXTRA_ENABLED, quiet)
+        }
+
+        private fun command(context: Context, action: String, extras: Intent.() -> Unit) {
+            context.startService(
+                Intent(context, OverlayService::class.java).apply {
+                    this.action = action
+                    extras()
+                },
+            )
         }
 
         /** Asks the overlay, if it is running, to say [text] out loud. */
