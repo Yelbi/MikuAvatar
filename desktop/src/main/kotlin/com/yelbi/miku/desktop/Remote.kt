@@ -1,0 +1,80 @@
+package com.yelbi.miku.desktop
+
+import java.io.File
+import java.net.StandardProtocolFamily
+import java.net.UnixDomainSocketAddress
+import java.nio.ByteBuffer
+import java.nio.channels.ServerSocketChannel
+import java.nio.channels.SocketChannel
+
+/**
+ * Lets a running avatar be driven from outside, so the compositor can bind keys to her.
+ *
+ * A Wayland compositor will not hand a global hotkey to an application, and hers is a
+ * focusless window that never sees a key press anyway. The way round both is to let the
+ * compositor do what it is good at — binding a key to a command — and have that command reach
+ * the running instance through a socket.
+ */
+class Remote(private val onCommand: (String) -> Unit) {
+
+    private var server: ServerSocketChannel? = null
+
+    /** Starts listening. Any stale socket from a crashed run is cleared out first. */
+    fun start() {
+        val path = socketPath()
+        runCatching { path.delete() }
+        path.parentFile?.mkdirs()
+
+        val channel = ServerSocketChannel.open(StandardProtocolFamily.UNIX)
+        channel.bind(UnixDomainSocketAddress.of(path.toPath()))
+        server = channel
+
+        Thread {
+            val buffer = ByteBuffer.allocate(256)
+            while (channel.isOpen) {
+                val client = runCatching { channel.accept() }.getOrNull() ?: break
+                client.use {
+                    buffer.clear()
+                    val read = runCatching { it.read(buffer) }.getOrDefault(-1)
+                    if (read > 0) {
+                        buffer.flip()
+                        val command = Charsets.UTF_8.decode(buffer).toString().trim()
+                        if (command.isNotEmpty()) onCommand(command)
+                    }
+                }
+            }
+        }.apply { isDaemon = true; name = "miku-remote" }.start()
+
+        Runtime.getRuntime().addShutdownHook(Thread { stop() })
+    }
+
+    fun stop() {
+        runCatching { server?.close() }
+        runCatching { socketPath().delete() }
+        server = null
+    }
+
+    companion object {
+        /** Sends [command] to a running avatar. Returns false when none is listening. */
+        fun send(command: String): Boolean = runCatching {
+            SocketChannel.open(StandardProtocolFamily.UNIX).use { channel ->
+                channel.connect(UnixDomainSocketAddress.of(socketPath().toPath()))
+                channel.write(ByteBuffer.wrap(command.toByteArray()))
+            }
+            true
+        }.getOrDefault(false)
+
+        /**
+         * In the runtime directory when there is one, since that is cleaned up on logout and
+         * is where per-session sockets belong.
+         */
+        fun socketPath(): File {
+            val runtime = System.getenv("XDG_RUNTIME_DIR")
+            return if (!runtime.isNullOrBlank() && File(runtime).isDirectory) {
+                File(runtime, "miku-avatar.sock")
+            } else {
+                File(System.getProperty("user.home"), ".cache/miku-avatar/control.sock")
+            }
+        }
+    }
+}

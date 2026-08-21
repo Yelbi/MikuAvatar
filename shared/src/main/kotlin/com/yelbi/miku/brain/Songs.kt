@@ -110,6 +110,26 @@ object SingRequest {
         RegexOption.IGNORE_CASE,
     )
 
+    /**
+     * Asking her to stop.
+     *
+     * A bare "para" is far too common a word to treat as a command on its own — "para mí",
+     * "para qué" — so it only counts when it is aimed at the song. The unambiguous ones stand
+     * by themselves.
+     */
+    private val STOPPING = Regex(
+        // Commands that mean only one thing on their own
+        """\b(basta|silencio|c[áa]llate|stop|det[ée]n(te|lo)?)\b""" +
+            // And the ones that need to be aimed at the song to count as an order
+            """|\b(para|deja|d[ée]jalo|quita|apaga)\b[^.!?]{0,25}""" +
+            """\b(cantar|cantes|canci[óo]n|m[úu]sica)\b""" +
+            """|\bya no cantes\b""",
+        RegexOption.IGNORE_CASE,
+    )
+
     /** True when [text] is asking her to sing rather than just mentioning music. */
     fun isAsking(text: String): Boolean = ASKING.containsMatchIn(text)
+
+    /** True when [text] is asking her to stop the song. */
+    fun isStopping(text: String): Boolean = STOPPING.containsMatchIn(text)
 }

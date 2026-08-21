@@ -52,6 +52,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import java.awt.MenuItem
+import javax.swing.SwingUtilities
 import java.awt.PopupMenu
 import java.io.File
 import kotlin.coroutines.coroutineContext
@@ -199,7 +200,12 @@ fun main() = application {
 
     /** Sends a turn to her brain and lets her answer out loud. */
     fun talk(text: String, files: List<File>) {
-        // Asking for a song has to change what the app does, not just what she replies
+        // Asking for a song, or for silence, has to change what the app does rather than
+        // only what she replies
+        if (files.isEmpty() && onStage != null && SingRequest.isStopping(text)) {
+            endConcert("Vale, lo dejo.")
+            return
+        }
         if (files.isEmpty() && SingRequest.isAsking(text)) {
             perform()
             return
@@ -300,6 +306,29 @@ fun main() = application {
             }
         }
         LaunchedEffect(menu) { window.add(menu) }
+
+        // Bound to a key by the compositor: a focusless window never sees a key press itself
+        LaunchedEffect(Unit) {
+            Remote { command ->
+                when (command) {
+                    "menu" -> SwingUtilities.invokeLater {
+                        val at = environment.pointer
+                        val here = engine.avatar.position
+                        menu.show(
+                            window,
+                            ((at?.x ?: here.x) - window.x).toInt(),
+                            ((at?.y ?: here.y) - window.y).toInt(),
+                        )
+                    }
+
+                    "sing" -> SwingUtilities.invokeLater { perform() }
+                    "stop" -> SwingUtilities.invokeLater { endConcert(null) }
+                    "listen" -> SwingUtilities.invokeLater { listen() }
+                    "chat" -> SwingUtilities.invokeLater { chatOpen = true }
+                    "quit" -> exitProcess(0)
+                }
+            }.start()
+        }
 
         // The clock. Everything the avatar does is driven from here.
         LaunchedEffect(Unit) {

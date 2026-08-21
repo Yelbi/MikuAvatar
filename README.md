@@ -124,10 +124,33 @@ audio, run the animation — and not merely what she replies.
   has. With the folder empty she improvises a verse instead, so the feature works from the first
   run.
 * **Lyrics** come from an `.lrc` beside the track, and appear in the bubble in time with it.
+* **Stopping** works by asking — "para la música", "deja de cantar", "basta". A bare "para" does
+  not count, since it is far too common a word to treat as a command.
 * **Tempo** is measured from the audio by `scripts/tempo.py` — the onset envelope autocorrelated
   over the plausible beat range — and her animation is held to it, so she moves to the song
   rather than at a fixed speed. Playback starts first and the analysis catches up, since a
   couple of silent seconds before the music is the wrong place to spend them.
+
+## Driving her from the keyboard
+
+A Wayland compositor will not hand a global hotkey to an application, and hers is a focusless
+window that never sees a key press anyway. So the compositor does the part it is good at and
+the command reaches the running instance over a socket:
+
+```sh
+./miku.sh --menu        # su menú, donde esté el cursor
+./miku.sh --chat        # la ventana de chat
+./miku.sh --listen      # escuchar por el micro
+./miku.sh --sing        # que cante
+./miku.sh --stop-song   # que pare
+```
+
+Bind them in `~/.config/caelestia/hypr-user.lua`:
+
+```lua
+hl.bind("SUPER, M", hl.dsp.exec_cmd(os.getenv("HOME") .. "/MikuAvatar/miku.sh --menu"))
+hl.bind("SUPER, N", hl.dsp.exec_cmd(os.getenv("HOME") .. "/MikuAvatar/miku.sh --listen"))
+```
 
 ## What the engine does
 

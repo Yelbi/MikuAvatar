@@ -11,6 +11,11 @@
 #   ./miku.sh --check      prueba su cerebro sin abrirla
 #   ./miku.sh --mic        prueba el micrófono y explica lo que oye
 #   ./miku.sh --mic-sources  enumera las fuentes de audio
+#   ./miku.sh --menu       abre su menú (átalo a una tecla en el compositor)
+#   ./miku.sh --chat       abre la ventana de chat
+#   ./miku.sh --listen     la pone a escuchar por el micro
+#   ./miku.sh --sing       que empiece a cantar
+#   ./miku.sh --stop-song  que pare la música
 #   ./miku.sh --songs      dónde poner sus canciones y cuáles tiene
 #   ./miku.sh --voice      lista o prueba voces:  --voice <nombre> [tono]
 #   ./miku.sh --voice-list [ruta]     recorre el catálogo de voces de piper
@@ -99,6 +104,30 @@ case "${1:-}" in
         echo "Reproduciendo $2 con tono $PITCH..."
         pw-play "$OUT" 2>/dev/null || paplay "$OUT" 2>/dev/null || aplay -q "$OUT" 2>/dev/null
         exit 0
+        ;;
+
+    --menu|--sing|--stop-song|--listen|--chat)
+        # Se lo mandamos a la instancia que ya corre, por su socket de control.
+        # Así el compositor puede atarlo a una tecla: él sabe de teclas, ella no.
+        case "$1" in
+            --menu)       CMD=menu ;;
+            --sing)       CMD=sing ;;
+            --stop-song)  CMD=stop ;;
+            --listen)     CMD=listen ;;
+            --chat)       CMD=chat ;;
+        esac
+        python3 - "$CMD" <<'PY'
+import os, socket, sys
+runtime = os.environ.get("XDG_RUNTIME_DIR")
+path = (os.path.join(runtime, "miku-avatar.sock") if runtime and os.path.isdir(runtime)
+        else os.path.expanduser("~/.cache/miku-avatar/control.sock"))
+try:
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(2); s.connect(path); s.sendall(sys.argv[1].encode()); s.close()
+except Exception:
+    sys.exit("Miku no está corriendo (o no acepta órdenes todavía).")
+PY
+        exit $?
         ;;
 
     --songs)

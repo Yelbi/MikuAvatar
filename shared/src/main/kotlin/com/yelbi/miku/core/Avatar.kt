@@ -120,6 +120,15 @@ class AvatarEngine(
         // including Dragged, which otherwise follows the pointer straight off the edge.
         val area = environment.walkableArea()
         avatar.position = Point(area.clampX(avatar.position.x), area.clampY(avatar.position.y))
+
+        // Back to the song once whatever interrupted it has finished. Being picked up and
+        // dropped mid-track should not end the performance.
+        if (performing && avatar.behavior.let {
+                it !is Singing && it !is Dragged && it !is Falling && it !is Landing
+            }
+        ) {
+            avatar.switchTo(Singing(Int.MAX_VALUE))
+        }
     }
 
     /** The user grabbed her. */
@@ -172,23 +181,37 @@ class AvatarEngine(
         get() = (avatar.behavior as? Speaking)?.text
 
     /**
-     * Starts a performance lasting [seconds].
+     * Starts singing, and keeps her at it.
      *
-     * The caller supplies the length because only it knows how long the track runs; use
-     * [stopSinging] if the music ends sooner than expected.
+     * With [seconds] left null she sings until told to stop, which is what a track wants: an
+     * estimated length that runs out early leaves her standing there while the music is still
+     * going. The platform ends it when playback actually ends.
      */
-    fun sing(seconds: Double, bpm: Double? = null) {
+    fun sing(seconds: Double? = null, bpm: Double? = null) {
         if (avatar.held) return
-        val ticks = (seconds * 1000 / Physics.TICK_MS).toInt().coerceAtLeast(1)
+        performing = true
+        val ticks = seconds
+            ?.let { (it * 1000 / Physics.TICK_MS).toInt().coerceAtLeast(1) }
+            ?: Int.MAX_VALUE
         val hold = bpm?.let { Singing.holdFor(it) } ?: Singing.DEFAULT_HOLD
         avatar.switchTo(Singing(ticks, hold))
     }
 
-    /** Ends a performance early, for instance when playback stops. */
+    /** Ends a performance, for instance when playback stops or the user asks her to. */
     fun stopSinging() {
+        performing = false
         if (avatar.behavior is Singing) avatar.switchTo(Standing.random(random))
     }
 
     /** Whether she is mid-song. */
     val isSinging: Boolean get() = avatar.behavior is Singing
+
+    /**
+     * Set while a track is playing.
+     *
+     * Without it she would wander off into walking or sitting the moment anything interrupted
+     * the singing behaviour — landing after being picked up, say — and carry on doing that with
+     * the song still playing.
+     */
+    private var performing: Boolean = false
 }

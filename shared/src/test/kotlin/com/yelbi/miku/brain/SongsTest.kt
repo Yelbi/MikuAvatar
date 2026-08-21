@@ -105,3 +105,39 @@ class LyricsTest {
         assertTrue(Lyrics.parse("solo texto suelto\nsin marcas").isEmpty)
     }
 }
+
+class StopRequestTest {
+
+    @Test
+    fun `asking her to stop the song is recognised`() {
+        listOf(
+            "para la música",
+            "para la canción",
+            "deja de cantar",
+            "para de cantar",
+            "ya no cantes",
+            "detente",
+            "basta",
+            "silencio",
+            "cállate",
+            "quita la música",
+        ).forEach { assertTrue(SingRequest.isStopping(it), "debería parar con: $it") }
+    }
+
+    @Test
+    fun `everyday uses of para are not commands`() {
+        listOf(
+            "esto es para ti",
+            "¿para qué sirve?",
+            "una canción para el verano",
+            "lo dejo para mañana",
+            "me gusta la música",
+        ).forEach { assertFalse(SingRequest.isStopping(it), "no debería parar con: $it") }
+    }
+
+    @Test
+    fun `stopping is not mistaken for asking her to sing`() {
+        assertTrue(SingRequest.isStopping("para de cantar"))
+        assertFalse(SingRequest.isStopping("canta algo"))
+    }
+}
