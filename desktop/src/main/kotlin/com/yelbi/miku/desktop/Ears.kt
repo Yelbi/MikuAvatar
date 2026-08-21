@@ -2,6 +2,10 @@ package com.yelbi.miku.desktop
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.io.BufferedReader
+import java.io.BufferedWriter
 import java.io.File
 import java.util.concurrent.TimeUnit
 
@@ -11,14 +15,16 @@ sealed interface Heard {
     data class Nothing(val reason: String) : Heard
 }
 
+@Serializable
+private data class Turn(val text: String = "", val reason: String = "")
+
 /**
  * Listens to the microphone and returns what was said.
  *
- * The work happens in `listen.py`, running under its own virtualenv: recording and Whisper both
- * want Python, and shelling out keeps that dependency at arm's length.
- *
- * Failures come back with the script's own explanation attached. Swallowing them and returning
- * "no te oí" was actively misleading — a missing audio server and a quiet room looked identical.
+ * The helper is kept **resident** with Whisper already loaded. Starting it fresh for every
+ * sentence spent several seconds loading the model before recording had even begun, which is
+ * what made talking to her feel like waiting on a form rather than a conversation. It is
+ * started on first use and reused after that.
  */
 class Ears(
     private val python: File = File(System.getProperty("user.home"), ".local/opt/miku-stt/bin/python"),
@@ -34,6 +40,18 @@ class Ears(
         target
     }
 
+    private val json = Json { ignoreUnknownKeys = true }
+
+    private var helper: Process? = null
+    private var toHelper: BufferedWriter? = null
+    private var fromHelper: BufferedReader? = null
+
+    init {
+        // The helper is a child process and would outlive the app otherwise, holding the
+        // microphone open and a few hundred megabytes of model with it
+        Runtime.getRuntime().addShutdownHook(Thread(::shutdown))
+    }
+
     /** Records one spoken turn and transcribes it. */
     suspend fun listen(): Heard = withContext(Dispatchers.IO) {
         if (!available) {
@@ -41,33 +59,29 @@ class Ears(
         }
 
         try {
-            val process = ProcessBuilder(python.absolutePath, script.absolutePath).start()
+            val ready = session() ?: return@withContext Heard.Nothing("No pude abrir el micrófono")
 
-            // Drain both pipes before waiting, or a chatty script fills one and hangs
-            val transcript = process.inputStream.bufferedReader().readText().trim()
-            val log = process.errorStream.bufferedReader().readText().trim()
+            ready.first.write("listen\n")
+            ready.first.flush()
 
-            if (!process.waitFor(MAX_WAIT_SECONDS, TimeUnit.SECONDS)) {
-                process.destroyForcibly()
-                return@withContext Heard.Nothing("El micrófono tardó demasiado")
-            }
+            val line = ready.second.readLine()
+                ?: run {
+                    // The helper died; drop it so the next attempt starts a fresh one
+                    shutdown()
+                    return@withContext Heard.Nothing("El micrófono se cerró solo")
+                }
 
-            when {
-                transcript.isNotBlank() -> Heard.Words(transcript)
-                process.exitValue() != 0 -> Heard.Nothing(summarise(log) ?: "El micrófono falló")
-                else -> Heard.Nothing(summarise(log) ?: "No se oyó nada")
-            }
+            val turn = json.decodeFromString(Turn.serializer(), line)
+            if (turn.text.isNotBlank()) Heard.Words(turn.text) else Heard.Nothing(
+                turn.reason.ifBlank { "No se oyó nada" },
+            )
         } catch (e: Exception) {
-            Heard.Nothing(e.message ?: "No se pudo abrir el micrófono")
+            shutdown()
+            Heard.Nothing(e.message ?: "No se pudo usar el micrófono")
         }
     }
 
-    /**
-     * Measures the microphone and returns the script's verdict, without transcribing.
-     *
-     * Exists because "el micrófono no funciona" covers a muted input, a microphone too quiet
-     * for the threshold and a missing audio server, and the numbers tell them apart.
-     */
+    /** Measures the microphone and explains what it found, without transcribing. */
     suspend fun diagnose(): String = withContext(Dispatchers.IO) {
         if (!available) return@withContext "Falta el entorno de voz en ${python.parentFile?.parent}"
 
@@ -88,16 +102,47 @@ class Ears(
         }
     }
 
-    /** The script's last line of stderr is the useful one; the rest is library noise. */
-    private fun summarise(log: String): String? =
-        log.lineSequence()
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .lastOrNull()
-            ?.takeLast(140)
+    /** Stops the resident helper. Safe to call when there is none. */
+    fun shutdown() {
+        runCatching { toHelper?.write("quit\n"); toHelper?.flush() }
+        runCatching { helper?.destroy() }
+        helper = null
+        toHelper = null
+        fromHelper = null
+    }
+
+    /** The running helper, started and waited for the first time it is needed. */
+    private fun session(): Pair<BufferedWriter, BufferedReader>? {
+        helper?.takeIf { it.isAlive }?.let {
+            val writer = toHelper
+            val reader = fromHelper
+            if (writer != null && reader != null) return writer to reader
+        }
+
+        val process = ProcessBuilder(python.absolutePath, script.absolutePath, "--serve").start()
+        val writer = process.outputStream.bufferedWriter()
+        val reader = process.inputStream.bufferedReader()
+        val errors = process.errorStream.bufferedReader()
+
+        // The helper announces itself once the model is in memory
+        val greeting = errors.readLine()
+        if (greeting == null || !process.isAlive) {
+            process.destroy()
+            return null
+        }
+
+        // Nothing reads the rest of stderr, so it has to be drained or it will fill and block
+        Thread {
+            runCatching { errors.forEachLine { } }
+        }.apply { isDaemon = true }.start()
+
+        helper = process
+        toHelper = writer
+        fromHelper = reader
+        return writer to reader
+    }
 
     private companion object {
-        /** Long enough for the recording, the silence timeout and a cold model load. */
         const val MAX_WAIT_SECONDS = 120L
     }
 }

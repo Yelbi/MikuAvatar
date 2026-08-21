@@ -37,10 +37,16 @@ private val walkCycle = Animation(
     right = frames(Sprite.WALK_RIGHT_0, Sprite.WALK_RIGHT_1, Sprite.WALK_RIGHT_2, Sprite.WALK_RIGHT_3, hold = 5),
 )
 
-/** Standing still is the first frame of the walk cycle, which is drawn as a neutral pose. */
+/** Standing still has artwork of its own; a walk frame held still reads as a stutter. */
 private val idlePose = Animation(
-    left = listOf(Frame(Sprite.WALK_LEFT_0)),
-    right = listOf(Frame(Sprite.WALK_RIGHT_0)),
+    left = listOf(Frame(Sprite.STAND_LEFT)),
+    right = listOf(Frame(Sprite.STAND_RIGHT)),
+)
+
+/** The running cycle plays faster as well as looking different. */
+private val runCycle = Animation(
+    left = frames(Sprite.RUN_LEFT_0, Sprite.RUN_LEFT_1, Sprite.RUN_LEFT_2, Sprite.RUN_LEFT_3, hold = 3),
+    right = frames(Sprite.RUN_RIGHT_0, Sprite.RUN_RIGHT_1, Sprite.RUN_RIGHT_2, Sprite.RUN_RIGHT_3, hold = 3),
 )
 
 /** Startled, facing the user. Used whenever she is not in control of where she is going. */
@@ -134,6 +140,20 @@ class Sitting(private val duration: Int) : Behavior() {
     }
 }
 
+/** Stopping for a snack. She eats facing the user, so this reads the same either way. */
+class Eating(private val duration: Int) : Behavior() {
+    override val animation = Animation(
+        frames(Sprite.EAT_0, Sprite.EAT_1, hold = 14),
+    )
+
+    override fun step(avatar: Avatar, environment: Environment, random: Random): Behavior? =
+        if (age >= duration) pickIdle(random, environment) else null
+
+    companion object {
+        fun random(random: Random) = Eating(random.nextInt(140, 320))
+    }
+}
+
 /** A short flourish with her arms up, to break up standing around. */
 class Cheering(private val duration: Int) : Behavior() {
     override val animation = Animation(
@@ -153,8 +173,12 @@ class Cheering(private val duration: Int) : Behavior() {
 // ---------------------------------------------------------------------------
 
 /** Walking or running along the floor, turning around at the screen edges. */
-class Walking(private val speed: Float, private val duration: Int) : Behavior() {
-    override val animation = walkCycle
+class Walking(
+    private val speed: Float,
+    private val duration: Int,
+    running: Boolean = false,
+) : Behavior() {
+    override val animation = if (running) runCycle else walkCycle
 
     override fun step(avatar: Avatar, environment: Environment, random: Random): Behavior? {
         val area = environment.walkableArea()
@@ -177,7 +201,9 @@ class Walking(private val speed: Float, private val duration: Int) : Behavior() 
 
     companion object {
         fun randomWalk(random: Random) = Walking(Physics.WALK_SPEED, random.nextInt(80, 250))
-        fun randomRun(random: Random) = Walking(Physics.RUN_SPEED, random.nextInt(40, 120))
+
+        fun randomRun(random: Random) =
+            Walking(Physics.RUN_SPEED, random.nextInt(40, 120), running = true)
     }
 }
 
@@ -259,8 +285,9 @@ internal fun pickIdle(random: Random, environment: Environment): Behavior {
         32 to { r -> Walking.randomWalk(r) },
         14 to { r -> Walking.randomRun(r) },
         18 to { r -> Standing.random(r) },
-        26 to { r -> Sitting.random(r) },
+        24 to { r -> Sitting.random(r) },
         10 to { r -> Cheering.random(r) },
+        12 to { r -> Eating.random(r) },
     )
 
     // Only offer small talk when there is something to say and nothing else is playing

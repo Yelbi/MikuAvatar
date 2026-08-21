@@ -223,6 +223,6 @@ class AvatarEngineTest {
     fun `every sprite the engine can ask for has a distinct file`() {
         val files = Sprite.entries.map { it.file }
         assertEquals(files.size, files.toSet().size, "two sprites share a file name")
-        assertEquals(32, files.size)
+        assertEquals(44, files.size)
     }
 }

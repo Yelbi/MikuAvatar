@@ -11,6 +11,11 @@ package com.yelbi.miku.core
  * render time.
  */
 enum class Sprite(val file: String) {
+    // Standing still. Kept from the original sheet because every frame of the walk and run
+    // cycles is mid-stride, and one of those as a resting pose looks like a freeze-frame.
+    STAND_LEFT("stand_left.png"),
+    STAND_RIGHT("stand_right.png"),
+
     // Walking, one row of the character sheet per direction
     WALK_FRONT_0("walk_front_0.png"),
     WALK_FRONT_1("walk_front_1.png"),
@@ -31,6 +36,21 @@ enum class Sprite(val file: String) {
     WALK_BACK_1("walk_back_1.png"),
     WALK_BACK_2("walk_back_2.png"),
     WALK_BACK_3("walk_back_3.png"),
+
+    // Running: the same four beats, leaning into it
+    RUN_LEFT_0("run_left_0.png"),
+    RUN_LEFT_1("run_left_1.png"),
+    RUN_LEFT_2("run_left_2.png"),
+    RUN_LEFT_3("run_left_3.png"),
+
+    RUN_RIGHT_0("run_right_0.png"),
+    RUN_RIGHT_1("run_right_1.png"),
+    RUN_RIGHT_2("run_right_2.png"),
+    RUN_RIGHT_3("run_right_3.png"),
+
+    // Having a snack, facing the user
+    EAT_0("eat_0.png"),
+    EAT_1("eat_1.png"),
 
     // Startled: falling, and being picked up
     SURPRISE_FRONT_0("surprise_front_0.png"),

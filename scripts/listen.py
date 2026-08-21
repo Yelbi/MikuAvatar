@@ -16,6 +16,7 @@ threshold that suits one is deaf on another.
 
 import argparse
 import collections
+import json
 import shutil
 import subprocess
 import sys
@@ -173,12 +174,56 @@ def listen(device: str | None, silence_seconds: float, max_seconds: float,
     return audio, {"noise_floor": noise_floor, "threshold": threshold, "peak": peak}
 
 
-def transcribe(audio: np.ndarray, model_name: str, language: str) -> str:
+def load_model(model_name: str):
     from faster_whisper import WhisperModel
 
-    model = WhisperModel(model_name, device="cpu", compute_type="int8")
+    return WhisperModel(model_name, device="cpu", compute_type="int8")
+
+
+def transcribe_with(model, audio: np.ndarray, language: str) -> str:
     segments, _ = model.transcribe(audio, language=language, vad_filter=True)
     return " ".join(segment.text.strip() for segment in segments).strip()
+
+
+def transcribe(audio: np.ndarray, model_name: str, language: str) -> str:
+    return transcribe_with(load_model(model_name), audio, language)
+
+
+def serve(args) -> None:
+    """Stays resident with the model loaded, one turn per line of stdin.
+
+    Loading Whisper takes several seconds, which is most of the wait between finishing a
+    sentence and hearing an answer. Paying it once at startup instead of once per turn is
+    what makes talking to her feel like talking rather than like submitting a form.
+    """
+    model = load_model(args.model)
+    print("listo", file=sys.stderr, flush=True)
+
+    for command in sys.stdin:
+        if command.strip() != "listen":
+            break
+
+        try:
+            audio, measured = listen(args.device, args.silence, args.max_seconds)
+        except MicrophoneError as problem:
+            print(json.dumps({"text": "", "reason": f"micrófono: {problem}"}), flush=True)
+            continue
+
+        seconds = audio.size / RATE
+        if seconds < 0.3:
+            reason = (
+                f"no se detectó voz (fondo {measured['noise_floor']:.4f}, "
+                f"pico {measured['peak']:.4f}, umbral {measured['threshold']:.4f})"
+            )
+            print(json.dumps({"text": "", "reason": reason}), flush=True)
+            continue
+
+        said = transcribe_with(model, audio, args.language)
+        payload = {"text": said} if said else {
+            "text": "",
+            "reason": f"se oyeron {seconds:.1f}s pero no se entendió nada",
+        }
+        print(json.dumps(payload), flush=True)
 
 
 def list_sources() -> None:
@@ -208,9 +253,11 @@ def main() -> None:
     parser.add_argument("--model", default="small", help="tamaño del modelo whisper")
     parser.add_argument("--language", default="es")
     parser.add_argument("--device", default=None, help="fuente de audio concreta")
-    parser.add_argument("--silence", type=float, default=1.2,
+    parser.add_argument("--silence", type=float, default=0.9,
                         help="segundos de silencio que cierran la grabación")
-    parser.add_argument("--max-seconds", type=float, default=20.0)
+    parser.add_argument("--max-seconds", type=float, default=14.0)
+    parser.add_argument("--serve", action="store_true",
+                        help="queda residente con el modelo cargado, una frase por línea")
     parser.add_argument("--diagnose", action="store_true",
                         help="mide el micrófono y explica lo que ve, sin transcribir")
     parser.add_argument("--list-sources", action="store_true",
@@ -219,6 +266,10 @@ def main() -> None:
 
     if args.list_sources:
         list_sources()
+        return
+
+    if args.serve:
+        serve(args)
         return
 
     try:
