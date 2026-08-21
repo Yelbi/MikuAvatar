@@ -38,6 +38,8 @@ import com.yelbi.miku.brain.BrainConfigLoader
 import com.yelbi.miku.brain.MIKU_GREETING
 import com.yelbi.miku.brain.Document
 import com.yelbi.miku.brain.MikuBrain
+import com.yelbi.miku.brain.Keepsake
+import com.yelbi.miku.brain.NoteRequest
 import com.yelbi.miku.brain.Reply
 import com.yelbi.miku.brain.SingRequest
 import com.yelbi.miku.brain.Song
@@ -61,10 +63,26 @@ import kotlin.system.exitProcess
 
 fun main() = application {
     val sprites = remember { SpriteCache.load() }
-    val environment = remember { DesktopEnvironment() }
+    val keepsake = remember { Keepsake.default() }
+    val memory = remember { keepsake.load() }
+
+    // The environment needs to know where she is to pick the right monitor, and she needs the
+    // environment to exist first — so it asks through a holder that is filled in a moment later
+    val whereSheIs = remember { arrayOfNulls<Point>(1) }
+    val environment = remember { DesktopEnvironment { whereSheIs[0] } }
+
     val engine = remember {
         val area = environment.screen
-        AvatarEngine(environment, Point(area.left + area.width / 2f, area.top.toFloat()))
+        val savedX = memory.x
+        val savedY = memory.y
+        val start = if (savedX != null && savedY != null) {
+            // Back where she was when the app last closed
+            Point(savedX, savedY)
+        } else {
+            Point(area.left + area.width / 2f, area.top.toFloat())
+        }
+        whereSheIs[0] = start
+        AvatarEngine(environment, start)
     }
 
     // The window is exactly one sprite tile; it is moved around the screen rather than covering it.
@@ -77,7 +95,7 @@ fun main() = application {
     val stage = remember { Stage() }
     val songbook = remember { Songbook(stage.songs) }
     val fling = remember { Throw() }
-    val brain = remember { BrainConfigLoader.load()?.let { MikuBrain(it) } }
+    val brain = remember { BrainConfigLoader.load()?.let { MikuBrain(it, memory) } }
     val scope = rememberCoroutineScope()
 
     var chatOpen by remember { mutableStateOf(false) }
@@ -225,6 +243,14 @@ fun main() = application {
             status = "No tengo cerebro conectado todavía"
             return
         }
+
+        // A note she is asked to keep is stored here, not left to the model: it has to
+        // survive both the history being trimmed and the app being closed
+        NoteRequest.extract(text)?.let {
+            thinking.remember(it)
+            keepsake.save(thinking.keepsake(whereSheIs[0]?.x, whereSheIs[0]?.y))
+        }
+
         val (images, documents) = DocumentReader.split(files)
         busy = true
         status = "Pensando..."
@@ -353,10 +379,28 @@ fun main() = application {
             }.start()
         }
 
+        // Her memory is written on the way out, and every so often in case the way out is
+        // not a polite one
+        LaunchedEffect(Unit) {
+            val keep = { keepsake.save(brain?.keepsake(whereSheIs[0]?.x, whereSheIs[0]?.y)
+                ?: memory.copy(x = whereSheIs[0]?.x, y = whereSheIs[0]?.y)) }
+            Runtime.getRuntime().addShutdownHook(Thread { keep() })
+            while (coroutineContext.isActive) {
+                delay(MEMORY_SAVE_INTERVAL_MS)
+                keep()
+            }
+        }
+
         // The clock. Everything the avatar does is driven from here.
         LaunchedEffect(Unit) {
-            var previousPointer = environment.pointer
+            var previousPointer: Point? = null
             var ticks = 0
+
+            // Written to Compose state only when they actually change: assigning the same
+            // value every 40 ms still recomposes, and that was most of her idle cost.
+            var lastWindowX = Int.MIN_VALUE
+            var lastWindowY = Int.MIN_VALUE
+
             while (coroutineContext.isActive) {
                 engine.tick()
 
@@ -365,11 +409,13 @@ fun main() = application {
                 if (ticks == TICKS_BEFORE_GREETING) engine.say(MIKU_GREETING)
 
                 val avatar = engine.avatar
-                frame = avatar.frame
+                whereSheIs[0] = avatar.position
+                if (avatar.frame != frame) frame = avatar.frame
 
                 // While a track plays, the bubble follows its lyrics
                 onStage?.let { song ->
-                    banner = song.lyrics?.at(stage.elapsed) ?: "♪ ${song.title}"
+                    val next = song.lyrics?.at(stage.elapsed) ?: "♪ ${song.title}"
+                    if (next != banner) banner = next
                 }
 
                 val line = banner ?: engine.speech
@@ -388,20 +434,32 @@ fun main() = application {
                         voice.stop()
                     }
                 }
-                speechAnchor = avatar.position
-
-                // Place the window so the sprite's anchor lands on the avatar's position
-                window.setLocation(
-                    (avatar.position.x - Sprite.ANCHOR_X * scale).toInt(),
-                    (avatar.position.y - Sprite.ANCHOR_Y * scale).toInt(),
-                )
-
-                // Remember how fast the pointer is moving, so letting go can fling her
-                val now = environment.pointer
-                if (avatar.held && now != null && previousPointer != null) {
-                    fling.velocity = Point(now.x - previousPointer!!.x, now.y - previousPointer!!.y)
+                // Place the window so the sprite's anchor lands on the avatar's position.
+                // Moving it goes through the compositor, so only do it when it would land
+                // somewhere else than it already is.
+                val windowX = (avatar.position.x - Sprite.ANCHOR_X * scale).toInt()
+                val windowY = (avatar.position.y - Sprite.ANCHOR_Y * scale).toInt()
+                if (windowX != lastWindowX || windowY != lastWindowY) {
+                    lastWindowX = windowX
+                    lastWindowY = windowY
+                    window.setLocation(windowX, windowY)
+                    // The bubble only needs to follow her when she has actually moved
+                    speechAnchor = avatar.position
                 }
-                previousPointer = now
+
+                // Remember how fast the pointer is moving, so letting go can fling her.
+                // Reading the pointer is a round trip to the display server, so it is only
+                // worth doing while she is actually in someone's hand.
+                if (avatar.held) {
+                    val now = environment.pointer
+                    if (now != null && previousPointer != null) {
+                        fling.velocity =
+                            Point(now.x - previousPointer!!.x, now.y - previousPointer!!.y)
+                    }
+                    previousPointer = now
+                } else {
+                    previousPointer = null
+                }
 
                 delay(Physics.TICK_MS)
             }
@@ -526,6 +584,9 @@ private const val TICKS_BEFORE_GREETING = 75
 
 /** Roughly how long an improvised verse takes to sing, per character. */
 private const val SECONDS_PER_CHARACTER = 0.12
+
+/** How often her memory is written out, in case she is closed abruptly. */
+private const val MEMORY_SAVE_INTERVAL_MS = 60_000L
 
 /** Assumed song length until the real one has been measured. */
 private const val UNKNOWN_LENGTH_SECONDS = 300.0

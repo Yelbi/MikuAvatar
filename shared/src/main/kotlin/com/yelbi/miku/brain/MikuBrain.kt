@@ -65,11 +65,20 @@ private data class WireResponse(
  * her move and must never block, while this waits on the network. The platform layer joins the
  * two by feeding a reply into `engine.say()`.
  */
-class MikuBrain(private val config: BrainConfig) {
+class MikuBrain(
+    private val config: BrainConfig,
+    /** What she already knew when the app started. */
+    memory: Remembered = Remembered(),
+) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
     /** The running conversation, oldest first, excluding the system prompt. */
-    private val history = mutableListOf<WireMessage>()
+    private val history = mutableListOf<WireMessage>().apply {
+        memory.conversation.forEach { add(WireMessage(it.role, it.content)) }
+    }
+
+    /** Things she has been told to remember, carried into every system prompt. */
+    private val notes = memory.notes.toMutableList()
 
     /** Two overlapping questions would otherwise interleave their turns in [history]. */
     private val turnLock = Mutex()
@@ -113,7 +122,7 @@ class MikuBrain(private val config: BrainConfig) {
         val body = WireRequest(
             model = config.model,
             messages = buildList {
-                add(WireMessage("system", config.personality))
+                add(WireMessage("system", systemPrompt()))
                 addAll(history.takeLast(config.historyTurns * 2))
                 add(outgoing)
             },
@@ -202,11 +211,40 @@ class MikuBrain(private val config: BrainConfig) {
         while (history.size > cap) history.removeAt(0)
     }
 
-    /** Forgets the conversation so far. Her personality is unaffected. */
-    fun forget() = history.clear()
+    /**
+     * Her personality plus whatever she has been asked to remember.
+     *
+     * The notes go in the system prompt rather than the conversation so they survive the
+     * history being trimmed: "me llamo Yelbi" should not fall off after a dozen exchanges.
+     */
+    private fun systemPrompt(): String = if (notes.isEmpty()) {
+        config.personality
+    } else {
+        config.personality + "\n\nLO QUE SABES DE ESTA PERSONA\n" +
+            notes.joinToString("\n") { "- $it" }
+    }
 
-    /** How many messages are being carried, counting both sides. */
-    val remembered: Int get() = history.size
+    /** Keeps [note] for good. */
+    fun remember(note: String) {
+        val trimmed = note.trim()
+        if (trimmed.isEmpty() || notes.any { it.equals(trimmed, ignoreCase = true) }) return
+        notes += trimmed
+        while (notes.size > Keepsake.MAX_NOTES) notes.removeAt(0)
+    }
+
+    /** Everything worth writing to disk. */
+    fun keepsake(x: Float? = null, y: Float? = null): Remembered = Remembered(
+        conversation = history.map { Turn(it.role, it.content) },
+        notes = notes.toList(),
+        x = x,
+        y = y,
+    )
+
+    /** What she has been told to remember, for showing back to the user. */
+    val notesKept: List<String> get() = notes.toList()
+
+    /** Forgets the conversation so far. Her personality and her notes are unaffected. */
+    fun forget() = history.clear()
 
     /**
      * Turns a failed response into something worth reading.

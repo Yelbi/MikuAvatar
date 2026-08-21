@@ -166,6 +166,21 @@ hl.bind("SUPER, M", hl.dsp.exec_cmd(os.getenv("HOME") .. "/MikuAvatar/miku.sh --
 hl.bind("SUPER, N", hl.dsp.exec_cmd(os.getenv("HOME") .. "/MikuAvatar/miku.sh --listen"))
 ```
 
+## What she remembers
+
+`~/.local/share/miku-avatar/memory.json` holds the tail of the conversation, anything she has
+been told to keep, and where she was standing. Without it she meets you from scratch on every
+launch, which is the single thing that most gives away a program being started rather than
+someone who lives there.
+
+Tell her "recuerda que me llamo …" and it is stored here rather than left to the model: a note
+she was asked to keep has to survive both the history being trimmed and the app being closed.
+Notes go into the system prompt, so they outlast the conversation itself. The file is written
+atomically and on the way out, with a periodic save in case the way out is abrupt.
+
+She also notices the hour and which kind of application has focus — only the window class,
+never the title, since the class says "a browser" and the title says which page.
+
 ## What the engine does
 
 `AvatarEngine.tick()` runs every 40 ms. It advances the current `Behavior`, which either keeps
