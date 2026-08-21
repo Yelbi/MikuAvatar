@@ -255,7 +255,7 @@ class ChasePointer : Behavior() {
  */
 class Speaking(val text: String) : Behavior() {
     override val animation = Animation(
-        frames(Sprite.SING_0, Sprite.SING_1, hold = 5),
+        frames(Sprite.TALK_0, Sprite.TALK_1, hold = 5),
     )
 
     private val duration: Int = ticksToRead(text)
@@ -270,6 +270,25 @@ class Speaking(val text: String) : Behavior() {
         /** At 40 ms a tick, three ticks per character is about 120 ms each. */
         private const val TICKS_PER_CHARACTER = 3
     }
+}
+
+/**
+ * Performing a song: arms up, mouth open, eyes shut for the big notes.
+ *
+ * The length comes from the platform, because only the platform knows how long the track it is
+ * playing actually runs. [Singing] can also be cut short with `AvatarEngine.stopSinging`.
+ */
+class Singing(private val duration: Int) : Behavior() {
+    override val animation = Animation(
+        frames(
+            Sprite.SING_0, Sprite.SING_1, Sprite.SING_2,
+            Sprite.SING_3, Sprite.SING_4, Sprite.SING_5,
+            hold = 8,
+        ),
+    )
+
+    override fun step(avatar: Avatar, environment: Environment, random: Random): Behavior? =
+        if (age >= duration) pickIdle(random, environment) else null
 }
 
 // ---------------------------------------------------------------------------

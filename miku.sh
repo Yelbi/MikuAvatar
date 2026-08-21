@@ -11,6 +11,7 @@
 #   ./miku.sh --check      prueba su cerebro sin abrirla
 #   ./miku.sh --mic        prueba el micrófono y explica lo que oye
 #   ./miku.sh --mic-sources  enumera las fuentes de audio
+#   ./miku.sh --songs      dónde poner sus canciones y cuáles tiene
 #   ./miku.sh --voice      lista o prueba voces:  --voice <nombre> [tono]
 #   ./miku.sh --voice-list [ruta]     recorre el catálogo de voces de piper
 #   ./miku.sh --voice-install <ruta>  instala una del catálogo
@@ -97,6 +98,22 @@ case "${1:-}" in
 
         echo "Reproduciendo $2 con tono $PITCH..."
         pw-play "$OUT" 2>/dev/null || paplay "$OUT" 2>/dev/null || aplay -q "$OUT" 2>/dev/null
+        exit 0
+        ;;
+
+    --songs)
+        SONGS="$HOME/.local/share/miku-songs"
+        mkdir -p "$SONGS"
+        echo "Canciones en $SONGS:"
+        found=0
+        for f in "$SONGS"/*.mp3 "$SONGS"/*.ogg "$SONGS"/*.opus "$SONGS"/*.wav "$SONGS"/*.flac "$SONGS"/*.m4a; do
+            [ -f "$f" ] || continue
+            echo "  $(basename "$f")"
+            found=1
+        done
+        [ "$found" = 1 ] || echo "  (ninguna todavía; sin canciones se inventa una estrofa)"
+        echo
+        echo "Copia ahí tus archivos y pídele que cante, por chat o por micro."
         exit 0
         ;;
 

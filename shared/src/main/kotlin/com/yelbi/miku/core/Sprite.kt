@@ -73,9 +73,17 @@ enum class Sprite(val file: String) {
     SIT_2("sit_2.png"),
     SIT_3("sit_3.png"),
 
-    // Mouth open — reserved for talking and singing
+    // Mouth open, for talking
+    TALK_0("talk_0.png"),
+    TALK_1("talk_1.png"),
+
+    // Singing: arms up, mouth open, eyes shut on the last two
     SING_0("sing_0.png"),
-    SING_1("sing_1.png");
+    SING_1("sing_1.png"),
+    SING_2("sing_2.png"),
+    SING_3("sing_3.png"),
+    SING_4("sing_4.png"),
+    SING_5("sing_5.png");
 
     companion object {
         const val CELL_WIDTH = 32

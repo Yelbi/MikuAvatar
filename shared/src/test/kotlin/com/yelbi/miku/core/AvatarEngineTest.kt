@@ -146,7 +146,7 @@ class AvatarEngineTest {
             engine.tick()
             engine.avatar.frame.sprite
         }.toSet()
-        assertEquals(setOf(Sprite.SING_0, Sprite.SING_1), mouths, "her mouth should be moving")
+        assertEquals(setOf(Sprite.TALK_0, Sprite.TALK_1), mouths, "her mouth should be moving")
     }
 
     @Test
@@ -223,6 +223,6 @@ class AvatarEngineTest {
     fun `every sprite the engine can ask for has a distinct file`() {
         val files = Sprite.entries.map { it.file }
         assertEquals(files.size, files.toSet().size, "two sprites share a file name")
-        assertEquals(44, files.size)
+        assertEquals(50, files.size)
     }
 }

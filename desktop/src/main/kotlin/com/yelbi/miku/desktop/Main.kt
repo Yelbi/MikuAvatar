@@ -37,6 +37,8 @@ import com.yelbi.miku.brain.MIKU_GREETING
 import com.yelbi.miku.brain.Document
 import com.yelbi.miku.brain.MikuBrain
 import com.yelbi.miku.brain.Reply
+import com.yelbi.miku.brain.SingRequest
+import com.yelbi.miku.brain.Songbook
 import com.yelbi.miku.core.AvatarEngine
 import com.yelbi.miku.core.Physics
 import com.yelbi.miku.core.Point
@@ -65,12 +67,17 @@ fun main() = application {
     val windowState = rememberWindowState(size = DpSize(tileWidth.dp, tileHeight.dp))
     val voice = remember { Voice() }
     val ears = remember { Ears() }
+    val stage = remember { Stage() }
+    val songbook = remember { Songbook(stage.songs) }
     val fling = remember { Throw() }
     val brain = remember { BrainConfigLoader.load()?.let { MikuBrain(it) } }
     val scope = rememberCoroutineScope()
 
     var chatOpen by remember { mutableStateOf(false) }
     var lastSaid by remember { mutableStateOf<String?>(null) }
+
+    /** Shown in the bubble while she performs, instead of whatever the engine is saying. */
+    var banner by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var status by remember {
         mutableStateOf(
@@ -86,8 +93,61 @@ fun main() = application {
         )
     }
 
+    /**
+     * Puts on a song: one of the user's tracks if the folder has any, and an improvised verse
+     * if it does not, so asking her to sing works before anything has been added.
+     */
+    fun perform() {
+        stage.stop()
+        val track = songbook.pick()
+
+        if (track != null) {
+            val seconds = stage.play(track.file) { engine.stopSinging(); banner = null }
+            if (seconds == null) {
+                status = "No pude reproducir ${track.title}"
+                return
+            }
+            engine.sing(seconds)
+            banner = "♪ ${track.title}"
+            status = "Cantando ${track.title}"
+            return
+        }
+
+        val thinking = brain ?: run {
+            status = "Pon canciones en ${stage.songs} para que cante"
+            return
+        }
+
+        busy = true
+        status = "Buscando qué cantar…"
+        scope.launch {
+            val reply = thinking.ask(
+                "Cántame algo. Inventa una estrofa corta y original, tuya, de cuatro versos " +
+                    "como mucho. Responde solo con la letra, sin comillas ni explicaciones.",
+            )
+            busy = false
+            when (reply) {
+                is Reply.Said -> {
+                    banner = reply.text
+                    lastSaid = reply.text
+                    engine.sing(reply.text.length * SECONDS_PER_CHARACTER)
+                    if (!environment.otherAudioPlaying) voice.say(reply.text)
+                    status = "Improvisando (no hay canciones en ${stage.songs})"
+                }
+
+                is Reply.Failed -> status = "No se le ocurrió nada: ${reply.reason}"
+            }
+        }
+    }
+
     /** Sends a turn to her brain and lets her answer out loud. */
     fun talk(text: String, files: List<File>) {
+        // Asking for a song has to change what the app does, not just what she replies
+        if (files.isEmpty() && SingRequest.isAsking(text)) {
+            perform()
+            return
+        }
+
         val thinking = brain ?: run {
             status = "No tengo cerebro conectado todavía"
             return
@@ -170,6 +230,7 @@ fun main() = application {
                     addActionListener { listen() }
                 })
                 addSeparator()
+                add(MenuItem("Que cante").apply { addActionListener { perform() } })
                 add(MenuItem("Que diga algo").apply {
                     addActionListener { engine.say(SMALL_TALK.random()) }
                 })
@@ -194,10 +255,10 @@ fun main() = application {
                 val avatar = engine.avatar
                 frame = avatar.frame
 
-                val line = engine.speech
+                val line = banner ?: engine.speech
                 if (line != speech) {
                     speech = line
-                    if (line != null) {
+                    if (line != null && banner == null) {
                         // Something else is already playing: let her answer in the bubble
                         // rather than talk over the music
                         if (environment.otherAudioPlaying) {
@@ -345,3 +406,6 @@ private class Throw {
 
 /** Long enough for her to fall in and land before she greets you. */
 private const val TICKS_BEFORE_GREETING = 75
+
+/** Roughly how long an improvised verse takes to sing, per character. */
+private const val SECONDS_PER_CHARACTER = 0.12

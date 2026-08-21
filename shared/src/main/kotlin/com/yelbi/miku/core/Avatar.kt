@@ -170,4 +170,24 @@ class AvatarEngine(
     /** What she is saying this instant, or null when she is quiet. */
     val speech: String?
         get() = (avatar.behavior as? Speaking)?.text
+
+    /**
+     * Starts a performance lasting [seconds].
+     *
+     * The caller supplies the length because only it knows how long the track runs; use
+     * [stopSinging] if the music ends sooner than expected.
+     */
+    fun sing(seconds: Double) {
+        if (avatar.held) return
+        val ticks = (seconds * 1000 / Physics.TICK_MS).toInt().coerceAtLeast(1)
+        avatar.switchTo(Singing(ticks))
+    }
+
+    /** Ends a performance early, for instance when playback stops. */
+    fun stopSinging() {
+        if (avatar.behavior is Singing) avatar.switchTo(Standing.random(random))
+    }
+
+    /** Whether she is mid-song. */
+    val isSinging: Boolean get() = avatar.behavior is Singing
 }
