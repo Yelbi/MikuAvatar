@@ -18,7 +18,7 @@ import java.io.File
 class AndroidStage(private val context: Context) {
 
     /** Where the user drops tracks. Reachable over adb, and by any file manager. */
-    val songs: File = File(context.getExternalFilesDir(null), "songs").apply { mkdirs() }
+    val songs: File = songsFolder(context)
 
     val songbook = Songbook(songs)
 
@@ -61,5 +61,11 @@ class AndroidStage(private val context: Context) {
             runCatching { it.release() }
         }
         player = null
+    }
+
+    companion object {
+        /** Where her tracks live on the phone, whether or not the overlay is running. */
+        fun songsFolder(context: Context): File =
+            File(context.getExternalFilesDir(null), "songs").apply { mkdirs() }
     }
 }

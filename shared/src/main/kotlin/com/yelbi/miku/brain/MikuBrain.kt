@@ -233,6 +233,33 @@ class MikuBrain(
             notes.joinToString("\n") { "- $it" }
     }
 
+    /**
+     * Files an exchange the app answered by itself, so her memory has no holes in it.
+     *
+     * Orders like "cállate" are matched in the app and never reach the model, which is what
+     * makes them instant. The cost is that without this they would not enter the history
+     * either, and she would have no idea why she had spent the last ten minutes silent.
+     */
+    suspend fun noteAside(said: String, replied: String) {
+        val heard = said.trim()
+        val answered = replied.trim()
+        if (heard.isEmpty() || answered.isEmpty()) return
+
+        turnLock.withLock {
+            val now = System.currentTimeMillis()
+            history += WireMessage("user", heard)
+            history += WireMessage("assistant", answered)
+            spokenAt += now
+            spokenAt += now
+
+            val cap = config.historyTurns * 2
+            while (history.size > cap) {
+                history.removeAt(0)
+                spokenAt.removeAt(0)
+            }
+        }
+    }
+
     /** Keeps [note] for good. */
     fun remember(note: String) {
         val trimmed = note.trim()

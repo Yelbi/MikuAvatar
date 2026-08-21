@@ -19,6 +19,7 @@
 #   ./miku.sh --sit        que se siente y deje de moverse
 #   ./miku.sh --roam       que vuelva a moverse
 #   ./miku.sh --hush       que deje de hablar sola
+#   ./miku.sh --tell "..."  decirle algo sin abrir la ventana
 #   ./miku.sh --speak      que vuelva a hablar sola
 #   ./miku.sh --sync       iguala su memoria y le pasa las canciones al móvil
 #   ./miku.sh --songs      dónde poner sus canciones y cuáles tiene
@@ -109,6 +110,25 @@ case "${1:-}" in
         echo "Reproduciendo $2 con tono $PITCH..."
         pw-play "$OUT" 2>/dev/null || paplay "$OUT" 2>/dev/null || aplay -q "$OUT" 2>/dev/null
         exit 0
+        ;;
+
+    --tell)
+        # Hablarle sin abrir la ventana: útil desde un script o atado a una tecla.
+        shift
+        [ -n "$1" ] || { echo "Uso: ./miku.sh --tell \"lo que le quieras decir\"" >&2; exit 1; }
+        CMD="di $*"
+        python3 - "$CMD" <<'PY'
+import os, socket, sys
+runtime = os.environ.get("XDG_RUNTIME_DIR")
+path = (os.path.join(runtime, "miku-avatar.sock") if runtime and os.path.isdir(runtime)
+        else os.path.expanduser("~/.cache/miku-avatar/control.sock"))
+try:
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(2); s.connect(path); s.sendall(sys.argv[1].encode()); s.close()
+except Exception:
+    sys.exit("Miku no está corriendo (o no acepta órdenes todavía).")
+PY
+        exit $?
         ;;
 
     --menu|--sing|--stop-song|--listen|--chat|--sit|--roam|--hush|--speak)

@@ -229,6 +229,12 @@ class AvatarEngine(
         if (!avatar.held) avatar.switchTo(ChasePointer())
     }
 
+    /** A little celebration on the spot, for when she is asked to dance. */
+    fun cheer(seconds: Double = 3.0) {
+        if (avatar.held) return
+        avatar.switchTo(Cheering((seconds * 1000 / Physics.TICK_MS).toInt().coerceAtLeast(1)))
+    }
+
     /**
      * Makes her say something: her mouth moves for as long as the line takes to read, and
      * [speech] carries the text so the platform can draw it in a bubble.

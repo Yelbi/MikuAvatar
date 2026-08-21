@@ -148,6 +148,8 @@ class OverlayService : Service() {
             ACTION_HUSH -> if (::engine.isInitialized) {
                 if (intent.getBooleanExtra(EXTRA_ENABLED, true)) engine.hush() else engine.unhush()
             }
+
+            ACTION_CHEER -> if (::engine.isInitialized) engine.cheer()
         }
         return START_STICKY
     }
@@ -549,6 +551,7 @@ class OverlayService : Service() {
         }
 
         onStage = next
+        performing = true
         val started = stage.play(next.file) {
             // MediaPlayer's callback thread: hand the next song back to the avatar's
             scope.launch {
@@ -568,6 +571,7 @@ class OverlayService : Service() {
 
     private fun endConcert(closing: String?) {
         onStage = null
+        performing = false
         setlist.clear()
         stage.stop()
         engine.stopSinging()
@@ -602,12 +606,21 @@ class OverlayService : Service() {
         var running: Boolean = false
             private set
 
+        /**
+         * Whether a song is playing, so the app knows what an ambiguous order means.
+         *
+         * "Para" over music means stop the music; over silence it means be quiet.
+         */
+        var performing: Boolean = false
+            private set
+
         /** Tells a running overlay to speak a line. */
         const val ACTION_SAY = "com.yelbi.miku.SAY"
         const val ACTION_SING = "com.yelbi.miku.SING"
         const val ACTION_STOP_SONG = "com.yelbi.miku.STOP_SONG"
         const val ACTION_SETTLE = "com.yelbi.miku.SETTLE"
         const val ACTION_HUSH = "com.yelbi.miku.HUSH"
+        const val ACTION_CHEER = "com.yelbi.miku.CHEER"
 
         /** A breath between numbers, as at any concert. */
         private const val BETWEEN_SONGS_MS = 2_500L
@@ -673,6 +686,9 @@ class OverlayService : Service() {
         fun hush(context: Context, quiet: Boolean) = command(context, ACTION_HUSH) {
             putExtra(EXTRA_ENABLED, quiet)
         }
+
+        /** A little celebration on the spot. */
+        fun dance(context: Context) = command(context, ACTION_CHEER) {}
 
         private fun command(context: Context, action: String, extras: Intent.() -> Unit) {
             context.startService(

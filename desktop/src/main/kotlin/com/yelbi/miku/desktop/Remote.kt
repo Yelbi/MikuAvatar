@@ -19,10 +19,18 @@ class Remote(private val onCommand: (String) -> Unit) {
 
     private var server: ServerSocketChannel? = null
 
-    /** Starts listening. Any stale socket from a crashed run is cleared out first. */
+    /**
+     * Starts listening, clearing out a socket left behind by a crashed run.
+     *
+     * The check before deleting matters more than it looks. Deleting unconditionally is how a
+     * second avatar used to unhook the first: the older one kept walking around the screen
+     * with nothing able to reach it any more, so every key binding and every `--stop` went to
+     * the newcomer and the original could only be killed by its process id. Two Mikus, one of
+     * them unreachable, and no obvious reason why.
+     */
     fun start() {
         val path = socketPath()
-        runCatching { path.delete() }
+        if (path.exists() && !answers()) path.delete()
         path.parentFile?.mkdirs()
 
         val channel = ServerSocketChannel.open(StandardProtocolFamily.UNIX)
@@ -55,6 +63,12 @@ class Remote(private val onCommand: (String) -> Unit) {
     }
 
     companion object {
+        /**
+         * Whether an avatar is already listening — that is, whether this launch is a second
+         * one. An empty command is enough: it is read, found blank, and ignored.
+         */
+        fun answers(): Boolean = send("")
+
         /** Sends [command] to a running avatar. Returns false when none is listening. */
         fun send(command: String): Boolean = runCatching {
             SocketChannel.open(StandardProtocolFamily.UNIX).use { channel ->

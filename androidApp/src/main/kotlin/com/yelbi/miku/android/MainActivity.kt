@@ -29,9 +29,10 @@ import com.yelbi.miku.brain.Document
 import com.yelbi.miku.brain.Keepsake
 import com.yelbi.miku.brain.MikuBrain
 import com.yelbi.miku.brain.NoteRequest
-import com.yelbi.miku.brain.QuietRequest
-import com.yelbi.miku.brain.SingRequest
+import com.yelbi.miku.brain.Banter
 import com.yelbi.miku.brain.Reply
+import com.yelbi.miku.brain.Songbook
+import com.yelbi.miku.brain.Intent as Order
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -215,12 +216,6 @@ class MainActivity : ComponentActivity() {
 
     // ---------------------------------------------------------------- talking
 
-    private fun applyMode(report: String, apply: () -> Unit) {
-        apply()
-        input.setText("")
-        status.text = report
-    }
-
     private fun refreshAttachments() {
         attachmentLine.text = if (pending.isEmpty()) {
             ""
@@ -229,44 +224,125 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** The lines she uses when she does as she is told. */
+    private val banter = Banter()
+
+    /**
+     * Carries out something she was asked to do.
+     *
+     * The same [Order] list the desktop uses, so an order phrased the same way behaves the
+     * same on both. What differs is what the phone can actually do about it: there is no
+     * pointer to walk to, so she says as much rather than pretending.
+     */
+    private fun obey(order: Order, heard: String? = null, announce: Boolean = true) {
+        input.setText("")
+
+        // When her brain has already said something about it, the app keeps its own
+        // acknowledgement to itself rather than talking over her
+        fun ack(line: String?): String? = if (announce) line else null
+
+        val said: String? = when (order) {
+            is Order.Sing -> {
+                OverlayService.sing(this, order.title ?: heard)
+                status.text = if (OverlayService.running) "Cantando" else "Muéstrala para oírla"
+                null
+            }
+
+            is Order.StopSinging -> {
+                OverlayService.stopSong(this)
+                status.text = "Música parada"
+                ack(banter.forIntent(order))
+            }
+
+            is Order.NextSong -> {
+                // The phone shuffles rather than keeping a setlist, so another song is
+                // simply another draw
+                OverlayService.sing(this, null)
+                status.text = "Otra canción"
+                ack(banter.forIntent(order))
+            }
+
+            is Order.ListSongs -> repertoire()
+
+            is Order.Settle -> {
+                OverlayService.settle(this, true)
+                status.text = "Sentada, sin moverse"
+                ack(banter.forIntent(order))
+            }
+
+            is Order.Roam -> {
+                OverlayService.settle(this, false)
+                status.text = "Otra vez suelta"
+                ack(banter.forIntent(order))
+            }
+
+            is Order.Hush -> {
+                OverlayService.hush(this, true)
+                status.text = "Callada"
+                ack("Vale, me callo.")
+            }
+
+            is Order.Speak -> {
+                OverlayService.hush(this, false)
+                status.text = "Otra vez habladora"
+                ack(banter.forIntent(order))
+            }
+
+            // There is no cursor on a phone, and pretending otherwise would just leave her
+            // standing there having agreed to something that never happened
+            is Order.ComeHere -> "En el móvil no hay ratón al que ir. Arrástrame tú."
+
+            is Order.Dance -> {
+                OverlayService.dance(this)
+                ack(banter.forIntent(order))
+            }
+
+            is Order.Repeat -> lastLine.text?.toString()?.takeIf { it.isNotBlank() }
+                ?: "Creo que no había dicho nada todavía."
+        }
+
+        said?.let {
+            lastLine.text = it
+            lastLine.setTextColor(Palette.TEXT)
+            OverlayService.say(this, it)
+        }
+
+        // Orders never reach the model, so they are filed by hand or her memory of the
+        // conversation would have holes in it
+        val thinking = brain
+        if (thinking != null && !heard.isNullOrBlank() && said != null) {
+            lifecycleScope.launch {
+                thinking.noteAside(heard, said)
+                keepsake.save(thinking.keepsake())
+            }
+        }
+    }
+
+    /** What she can sing, said out loud rather than listed. */
+    private fun repertoire(): String {
+        val titles = Songbook(AndroidStage.songsFolder(this)).songs().map { it.title }
+        return when {
+            titles.isEmpty() -> "No tengo ninguna todavía. Pásalas desde la laptop."
+            titles.size == 1 -> "Solo me sé ${titles.first()}. Pero me la sé muy bien."
+            titles.size <= 4 -> "Tengo " + titles.dropLast(1).joinToString(", ") +
+                " y " + titles.last() + ". ¿Cuál?"
+
+            else -> "Tengo ${titles.size}: " + titles.take(3).joinToString(", ") +
+                "… y más. Dime una y la canto."
+        }
+    }
+
     private fun send(text: String) {
         val line = text.trim()
         if (busy) return
         if (line.isEmpty() && pending.isEmpty()) return
 
-        // Asking for a song, for quiet or to be left alone changes what she does, not just
-        // what she replies — so it is matched here rather than left to the model
+        // The obvious orders are matched here so they land without a round trip; anything
+        // subtler reaches her brain, which can ask for the same actions itself
         if (pending.isEmpty()) {
-            when {
-                SingRequest.isStopping(line) -> {
-                    OverlayService.stopSong(this)
-                    input.setText("")
-                    status.text = "Música parada"
-                    return
-                }
-
-                SingRequest.isAsking(line) -> {
-                    OverlayService.sing(this, line)
-                    input.setText("")
-                    status.text = if (OverlayService.running) "Cantando" else "Muéstrala para oírla"
-                    return
-                }
-
-                QuietRequest.isSettling(line) -> return applyMode("Sentada, sin moverse") {
-                    OverlayService.settle(this, true)
-                }
-
-                QuietRequest.isRoaming(line) -> return applyMode("Otra vez suelta") {
-                    OverlayService.settle(this, false)
-                }
-
-                QuietRequest.isHushing(line) -> return applyMode("Callada") {
-                    OverlayService.hush(this, true)
-                }
-
-                QuietRequest.isSpeakingAgain(line) -> return applyMode("Otra vez habladora") {
-                    OverlayService.hush(this, false)
-                }
+            Order.parse(line, singing = OverlayService.performing)?.let {
+                obey(it, heard = line)
+                return
             }
         }
 
@@ -294,14 +370,20 @@ class MainActivity : ComponentActivity() {
             when (val reply = thinking.ask(line, images, documents)) {
                 is Reply.Said -> {
                     keepsake.save(thinking.keepsake())
-                    lastLine.text = reply.text
-                    lastLine.setTextColor(Palette.TEXT)
-                    status.text = if (OverlayService.running) {
-                        "Lo dice en pantalla"
-                    } else {
-                        "Muéstrala para oírla"
+                    val (words, asked) = Order.readTags(reply.text)
+                    if (words.isNotEmpty()) {
+                        lastLine.text = words
+                        lastLine.setTextColor(Palette.TEXT)
+                        status.text = if (OverlayService.running) {
+                            "Lo dice en pantalla"
+                        } else {
+                            "Muéstrala para oírla"
+                        }
+                        OverlayService.say(this@MainActivity, words)
                     }
-                    OverlayService.say(this@MainActivity, reply.text)
+                    // One action per turn: three would have her sitting, singing and
+                    // dancing at once
+                    asked.firstOrNull()?.let { obey(it, announce = words.isEmpty()) }
                 }
 
                 is Reply.Failed -> {

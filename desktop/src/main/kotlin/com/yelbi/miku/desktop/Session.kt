@@ -10,9 +10,9 @@ import com.yelbi.miku.brain.Keepsake
 import java.io.File
 import com.yelbi.miku.brain.MikuBrain
 import com.yelbi.miku.brain.NoteRequest
-import com.yelbi.miku.brain.QuietRequest
+import com.yelbi.miku.brain.Banter
+import com.yelbi.miku.brain.Intent
 import com.yelbi.miku.brain.Reply
-import com.yelbi.miku.brain.SingRequest
 import com.yelbi.miku.brain.Song
 import com.yelbi.miku.brain.Songbook
 import com.yelbi.miku.core.AvatarEngine
@@ -232,19 +232,29 @@ class Session(private val scope: CoroutineScope) {
     val settled: Boolean get() = engine.isSettled
     val quiet: Boolean get() = engine.isQuiet
 
-    /** Has her sit down and stay put, or lets her wander again. */
-    fun settle(stay: Boolean) {
+    /** The lines she uses when she does as she is told. */
+    private val banter = Banter()
+
+    /**
+     * Has her sit down and stay put, or lets her wander again.
+     *
+     * [announce] is off when her brain has already said something about it: hearing "vale, me
+     * siento" and then "vale, aquí me quedo" back to back is the app talking over her.
+     */
+    fun settle(stay: Boolean, announce: Boolean = true) {
         engine.settle(stay)
         status = if (stay) "Sentada, sin moverse" else "Otra vez suelta por la pantalla"
-        if (!engine.isQuiet) engine.say(if (stay) "Vale, aquí me quedo." else "¡Libre otra vez!")
+        if (announce && !engine.isQuiet) {
+            engine.say(banter.forIntent(if (stay) Intent.Settle else Intent.Roam).orEmpty())
+        }
     }
 
     /** Stops her starting conversations, for a while or until told otherwise. */
-    fun hush(seconds: Int?) {
+    fun hush(seconds: Int?, announce: Boolean = true) {
         // The acknowledgement goes out before the silence starts, or she would swallow it
-        engine.say(
+        if (announce) engine.say(
             when {
-                seconds == null -> "Vale, me callo. Dime cuando quieras."
+                seconds == null -> banter.pick(HUSHED)
                 seconds >= 3600 -> "Callada ${seconds / 3600} h. Si me necesitas, pregúntame."
                 else -> "Callada ${seconds / 60} min. Si me necesitas, pregúntame."
             },
@@ -254,33 +264,134 @@ class Session(private val scope: CoroutineScope) {
     }
 
     /** Lets her chatter again. */
-    fun unhush() {
+    fun unhush(announce: Boolean = true) {
         engine.unhush()
         status = "Otra vez habladora"
-        engine.say("¡Ya era hora! ¿Qué me he perdido?")
+        if (announce) engine.say(banter.forIntent(Intent.Speak).orEmpty())
     }
+
+    // ---------------------------------------------------------------- doing as she is told
+
+    /**
+     * Carries out something she was asked to do.
+     *
+     * Every route into an action comes through here — the menu, a phrase matched in the app,
+     * and a tag her brain wrote — so an order behaves the same however it arrived. [heard] is
+     * what the person actually said, when there was a person: it goes into her memory so the
+     * orders she never sent to the model do not leave holes in the conversation.
+     */
+    fun run(intent: Intent, heard: String? = null, announce: Boolean = true) {
+        val reply = when (intent) {
+            is Intent.Sing -> return sing(intent.title ?: heard, heard)
+            is Intent.StopSinging -> stopSinging(announce)
+            is Intent.NextSong -> nextSong(announce)
+            is Intent.ListSongs -> repertoire()
+            is Intent.Settle -> return settle(true, announce).also { file(heard, "[se sienta]") }
+            is Intent.Roam -> return settle(false, announce).also { file(heard, "[se levanta]") }
+            is Intent.Hush -> return hush(intent.seconds, announce).also { file(heard, "[se calla]") }
+            is Intent.Speak -> return unhush(announce).also { file(heard, "[vuelve a hablar]") }
+            is Intent.ComeHere -> comeHere(announce)
+            is Intent.Dance -> dance(announce)
+            is Intent.Repeat -> repeatLast()
+        }
+        if (reply != null) engine.say(reply)
+        file(heard, reply)
+    }
+
+    /** Puts an exchange the app handled itself into her memory of the conversation. */
+    private fun file(heard: String?, said: String?) {
+        val thinking = brain ?: return
+        if (heard.isNullOrBlank() || said.isNullOrBlank()) return
+        scope.launch { thinking.noteAside(heard, said) }
+    }
+
+    /**
+     * Starts a song, by name when one was named.
+     *
+     * The title is looked for in her brain's tag first and in the raw sentence second, so both
+     * "canta Senbonzakura" and a tagged `[[cantar:Senbonzakura]]` land on the same track.
+     */
+    private fun sing(where: String?, heard: String?) {
+        val named = where?.let { songbook.matching(it) }
+        if (named == null && where != null && songbook.songs().isNotEmpty() &&
+            Intent.parse(where, singing = false) == null
+        ) {
+            // A title her brain invented, or one that is simply not in the folder
+            val line = "Esa no la tengo todavía. Ponla en ${stage.songs.name} y te la canto."
+            engine.say(line)
+            file(heard, line)
+            return
+        }
+        perform(named)
+        file(heard, "[se pone a cantar]")
+    }
+
+    private fun stopSinging(announce: Boolean): String? {
+        if (onStage == null && !engine.isSinging) return "Si es que no estaba cantando…"
+        endConcert(if (announce) banter.forIntent(Intent.StopSinging) else null)
+        return null
+    }
+
+    /** Skips whatever is playing. With nothing left in the setlist she reshuffles the folder. */
+    private fun nextSong(announce: Boolean): String? {
+        val current = onStage ?: return "No hay nada sonando ahora mismo."
+        if (setlist.isEmpty()) {
+            setlist.addAll(songbook.songs().filter { it.file != current.file }.shuffled())
+        }
+        if (setlist.isEmpty()) return "Es la única que tengo. Ponme más y hago un concierto."
+
+        if (announce) engine.say(banter.forIntent(Intent.NextSong).orEmpty())
+        playNext()
+        return null
+    }
+
+    /** What she can sing, said out loud rather than listed. */
+    private fun repertoire(): String {
+        val titles = songbook.songs().map { it.title }
+        return when {
+            titles.isEmpty() -> "No tengo ninguna todavía. Déjame algo en ${stage.songs.name}."
+            titles.size == 1 -> "Solo me sé ${titles.first()}. Pero me la sé muy bien."
+            titles.size <= 4 -> "Tengo " + titles.dropLast(1).joinToString(", ") +
+                " y " + titles.last() + ". ¿Cuál?"
+
+            else -> "Tengo ${titles.size}: " + titles.take(3).joinToString(", ") +
+                "… y más. Dime una y la canto."
+        }
+    }
+
+    private fun comeHere(announce: Boolean): String? {
+        engine.followPointer()
+        return if (announce) banter.forIntent(Intent.ComeHere) else null
+    }
+
+    private fun dance(announce: Boolean): String? {
+        // The line first, then the dance: cheering would cut her own bubble short
+        if (announce) engine.say(banter.forIntent(Intent.Dance).orEmpty())
+        scope.launch {
+            while (engine.speech != null) delay(SPEECH_POLL_MS)
+            engine.cheer()
+        }
+        return null
+    }
+
+    private fun repeatLast(): String =
+        lastSaid ?: "Creo que no había dicho nada todavía."
+
+    // ---------------------------------------------------------------- talking
 
     /** Sends a turn to her brain and lets her answer out loud. */
     fun talk(text: String, files: List<File> = emptyList()) = talk(text, files, spoken = false)
 
     private fun talk(text: String, files: List<File>, spoken: Boolean) {
-        // Asking for a song, for silence, or to be left alone has to change what the app
-        // does rather than only what she replies
-        if (files.isEmpty() && onStage != null && SingRequest.isStopping(text)) {
-            endConcert("Vale, lo dejo.")
-            return
-        }
+        // The obvious orders are matched here so they land without a round trip. Everything
+        // else goes to her brain, which can ask for the same actions itself — no list of
+        // patterns was ever going to cover the way people actually ask for things.
         if (files.isEmpty()) {
-            when {
-                QuietRequest.isSettling(text) -> return settle(true)
-                QuietRequest.isRoaming(text) -> return settle(false)
-                QuietRequest.isSpeakingAgain(text) -> return unhush()
-                QuietRequest.isHushing(text) -> return hush(QuietRequest.durationSeconds(text))
+            Intent.parse(text, singing = onStage != null)?.let {
+                run(it, heard = text)
+                if (spoken) listenAgain()
+                return
             }
-        }
-        if (files.isEmpty() && SingRequest.isAsking(text)) {
-            perform(songbook.matching(text))
-            return
         }
 
         val thinking = brain ?: run {
@@ -307,14 +418,41 @@ class Session(private val scope: CoroutineScope) {
             busy = false
             when (reply) {
                 is Reply.Said -> {
-                    lastSaid = reply.text
-                    engine.say(reply.text)
+                    val (words, asked) = Intent.readTags(reply.text)
+                    if (words.isNotEmpty()) {
+                        lastSaid = words
+                        engine.say(words)
+                    }
+                    // One action per turn: a model that emitted three would have her sitting,
+                    // singing and running to the cursor at once
+                    asked.firstOrNull()?.let { after(words, it) }
                     status = voice.lastError ?: "Lista"
                     if (spoken) listenAgain()
                 }
 
                 is Reply.Failed -> status = "No pudo responder: ${reply.reason}"
             }
+        }
+    }
+
+    /**
+     * Runs an action her brain asked for, once she has finished saying her line.
+     *
+     * Singing and dancing replace whatever she is doing, and starting either one straight away
+     * would cut off the sentence that announced it mid-word.
+     */
+    private fun after(said: String, intent: Intent) {
+        // She has already said her piece, so the app keeps its own acknowledgement to itself
+        val announce = said.isEmpty()
+        val interrupts = intent is Intent.Sing || intent is Intent.Dance ||
+            intent is Intent.ComeHere
+        if (said.isEmpty() || !interrupts) {
+            run(intent, announce = announce)
+            return
+        }
+        scope.launch {
+            while (engine.speech != null) delay(SPEECH_POLL_MS)
+            run(intent, announce = announce)
         }
     }
 
@@ -446,6 +584,15 @@ class Session(private val scope: CoroutineScope) {
     }
 
     private companion object {
+        /** What she says when told to keep quiet indefinitely. */
+        val HUSHED = listOf(
+            "Vale, me callo. Dime cuando quieras.",
+            "Mmm… vale. Aquí estoy si me necesitas.",
+            "Silencio total. Pero luego me cuentas.",
+            "Hecho, boca cerrada.",
+            "Vale, no digo nada más. Suerte con eso.",
+        )
+
         /** How often to check whether she has stopped talking. */
         const val SPEECH_POLL_MS = 120L
 

@@ -37,7 +37,18 @@ import kotlin.system.exitProcess
  * Everything about *what* she does lives in [Session]; this file is only concerned with
  * drawing her, moving her window and handing along what the mouse and the compositor say.
  */
-fun main() = application {
+fun main() {
+    // One avatar, which was the point of the whole thing. A second launch brings up the
+    // menu of the one already on screen instead of putting a twin next to her.
+    if (Remote.answers()) {
+        Remote.send("menu")
+        println("Miku ya está en pantalla.")
+        return
+    }
+    avatar()
+}
+
+private fun avatar() = application {
     val scope = rememberCoroutineScope()
     val session = remember { Session(scope) }
 
@@ -71,6 +82,11 @@ fun main() = application {
         LaunchedEffect(Unit) {
             Remote { command ->
                 SwingUtilities.invokeLater {
+                    // Anything you could type at her, from a script or a key binding
+                    if (command.startsWith(TELL_PREFIX)) {
+                        session.talk(command.removePrefix(TELL_PREFIX).trim())
+                        return@invokeLater
+                    }
                     when (command) {
                         "menu" -> {
                             val at = session.environment.pointer ?: session.engine.avatar.position
@@ -283,6 +299,9 @@ private class Throw {
 }
 
 /** Long enough for her to fall in and land before she greets you. */
+/** Prefix of the control-socket command that says something to her. */
+private const val TELL_PREFIX = "di "
+
 private const val TICKS_BEFORE_GREETING = 75
 
 /** How often her memory is written out, in case she is closed abruptly. */

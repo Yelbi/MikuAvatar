@@ -199,6 +199,39 @@ Two switches in her menu, for when she is charming but you are working:
 Both work by asking too — "siéntate", "no te muevas", "déjame trabajar", "cállate 30 minutos" —
 and from the keyboard with `--sit`, `--roam`, `--hush` and `--speak`.
 
+## Asking her to do things
+
+Anything she can do, she can be asked to do, by voice or in the chat box:
+
+| Ask her | What happens |
+| --- | --- |
+| "canta algo", "cántame Senbonzakura", "pon música" | she sings, that song if she has it |
+| "para de cantar", "quita la música" | the song stops |
+| "esta no me gusta", "siguiente" | she skips to the next track |
+| "¿qué canciones tienes?" | she says what is in her repertoire |
+| "siéntate", "quédate quieta", "no te muevas" | she sits and stays put |
+| "ya puedes moverte", "levántate" | she wanders again |
+| "cállate", "déjame trabajar 20 minutos" | she stops starting conversations |
+| "ya puedes hablar", "ya terminé" | she chatters again |
+| "ven aquí", "acércate" | she walks over to the cursor |
+| "baila un poco" | she does |
+| "repítelo", "¿qué has dicho?" | she says her last line again |
+
+Two things find these. A short list of patterns catches the obvious phrasings without a round
+trip, so "cállate" lands instantly. Everything else reaches her brain, which can ask for the
+same actions itself by tagging its reply — which is what makes "me estás distrayendo un
+montón" or "no me dejas ver la pantalla" work at all. No list of patterns was ever going to
+cover the way people actually ask for things.
+
+What an ambiguous order means depends on what she is doing: "para" over music stops the music,
+and "para" into the quiet stops her talking.
+
+You can also talk to her from a script, without opening the chat window:
+
+```sh
+./miku.sh --tell "cántame algo alegre"
+```
+
 ## Keeping the two in step
 
 ```sh
