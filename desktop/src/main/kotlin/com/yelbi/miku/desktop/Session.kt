@@ -489,6 +489,7 @@ class Session(private val scope: CoroutineScope) {
             // A title her brain invented, or one that is simply not in the folder
             val line = "Esa no la tengo todavía. Ponla en ${stage.songs.name} y te la canto."
             engine.say(line)
+            scope.launch { delay(WORRY_DELAY_MS); engine.worry() }
             file(heard, line)
             return
         }
@@ -600,7 +601,10 @@ class Session(private val scope: CoroutineScope) {
                     if (spoken) listenAgain()
                 }
 
-                is Reply.Failed -> status = "No pudo responder: ${reply.reason}"
+                is Reply.Failed -> {
+                    status = "No pudo responder: ${reply.reason}"
+                    engine.worry()
+                }
             }
         }
     }
@@ -814,6 +818,9 @@ class Session(private val scope: CoroutineScope) {
 
         /** Long enough for a wave to read as a wave. */
         const val WAVE_MS = 1600L
+
+        /** A beat before the face catches up with the words. */
+        const val WORRY_DELAY_MS = 1100L
 
         /** A beat before she lets it show that she was told to be quiet. */
         const val FLUSTER_DELAY_MS = 900L

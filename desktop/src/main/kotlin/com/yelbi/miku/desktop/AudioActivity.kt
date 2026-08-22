@@ -10,27 +10,16 @@ import java.util.concurrent.TimeUnit
  * that is not corked is a stream actually making noise. Her own voice is ignored, otherwise she
  * would silence herself the moment she started a sentence.
  *
- * The answer is cached briefly because this is consulted on every tick and spawning a process
- * twenty-five times a second would be absurd.
+ * Asked on every tick, so the asking happens on a thread of its own and the clock only ever
+ * reads the last answer. A `pactl` that takes its time is not allowed to stop her animating.
  */
-class AudioActivity(private val cacheMillis: Long = 2_000) {
+class AudioActivity(interval: Long = 2_000) {
 
     private val pactl: String? = which("pactl")
 
-    @Volatile
-    private var lastAnswer = false
+    private val answer = Refreshed(false, interval, "audio-activity") { check() }
 
-    @Volatile
-    private var lastChecked = 0L
-
-    val playing: Boolean
-        get() {
-            val now = System.currentTimeMillis()
-            if (now - lastChecked < cacheMillis) return lastAnswer
-            lastChecked = now
-            lastAnswer = check()
-            return lastAnswer
-        }
+    val playing: Boolean get() = answer.current
 
     private fun check(): Boolean {
         val binary = pactl ?: return false

@@ -226,7 +226,7 @@ class AvatarEngineTest {
         assertEquals(files.size, files.toSet().size, "two sprites share a file name")
         // A tripwire for frames going missing, not a target. Run scripts/slice.py --check
         // after changing it: that is what verifies the files are actually there.
-        assertEquals(92, files.size)
+        assertEquals(107, files.size)
     }
 }
 

@@ -40,15 +40,47 @@ private val walkCycle = Animation(
 /**
  * Standing still.
  *
- * Not one frame: a single pose held indefinitely reads as a paused video the moment anyone
- * looks at it. Her hair keeps moving, which is the whole difference between waiting and being
- * switched off.
+ * Four frames of barely moving, which is a different thing from four frames of walking. The
+ * first attempt at this used a row that turned out to be a second walk cycle, and the result
+ * was exactly what it sounds like: she moved her legs without going anywhere, on the spot,
+ * for a second and a half at a time.
  */
 private val idlePose = Animation(
-    left = frames(Sprite.SWAY_LEFT_0, Sprite.SWAY_LEFT_1, Sprite.SWAY_LEFT_2,
-                  Sprite.SWAY_LEFT_3, hold = 11),
-    right = frames(Sprite.SWAY_RIGHT_0, Sprite.SWAY_RIGHT_1, Sprite.SWAY_RIGHT_2,
-                   Sprite.SWAY_RIGHT_3, hold = 11),
+    left = frames(Sprite.IDLE_LEFT_0, Sprite.IDLE_LEFT_1, Sprite.IDLE_LEFT_2,
+                  Sprite.IDLE_LEFT_3, hold = 16),
+    right = frames(Sprite.IDLE_RIGHT_0, Sprite.IDLE_RIGHT_1, Sprite.IDLE_RIGHT_2,
+                   Sprite.IDLE_RIGHT_3, hold = 16),
+)
+
+/** Carrying something about, and then sitting down with it. */
+private val carryCycle = Animation(
+    left = frames(Sprite.CARRY_LEFT_0, Sprite.CARRY_LEFT_1, Sprite.CARRY_LEFT_2,
+                  Sprite.CARRY_LEFT_3, hold = 6),
+    right = frames(Sprite.CARRY_RIGHT_0, Sprite.CARRY_RIGHT_1, Sprite.CARRY_RIGHT_2,
+                   Sprite.CARRY_RIGHT_3, hold = 6),
+)
+
+private val holdPose = Animation(
+    frames(Sprite.HOLD_SIT_0, Sprite.HOLD_SIT_1, Sprite.HOLD_SIT_2, hold = 26),
+)
+
+/** Facing you, doing nothing much. Used when you have the pointer right on her. */
+private val idleFront = Animation(
+    frames(Sprite.IDLE_FRONT_0, Sprite.IDLE_FRONT_1, Sprite.IDLE_FRONT_2,
+           Sprite.IDLE_FRONT_3, hold = 18),
+)
+
+/** Hands up, thoroughly put out. For when she has been asked for something she cannot do. */
+private val worried = Animation(
+    frames(Sprite.WORRY_FRONT_0, Sprite.WORRY_FRONT_1, Sprite.WORRY_FRONT_2, hold = 9),
+)
+
+/** A second walk cycle, so a long stroll does not repeat the same four frames all the way. */
+private val strollCycle = Animation(
+    left = frames(Sprite.STROLL_LEFT_0, Sprite.STROLL_LEFT_1, Sprite.STROLL_LEFT_2,
+                  Sprite.STROLL_LEFT_3, hold = 6),
+    right = frames(Sprite.STROLL_RIGHT_0, Sprite.STROLL_RIGHT_1, Sprite.STROLL_RIGHT_2,
+                   Sprite.STROLL_RIGHT_3, hold = 6),
 )
 
 /** The running cycle plays faster as well as looking different. */
@@ -136,6 +168,10 @@ class Standing(private val duration: Int) : Behavior() {
         // are doing reads as awake in a way no amount of walking about does.
         environment.pointer?.let { pointer ->
             val gap = pointer.x - avatar.position.x
+            // Pointer right on top of her: she turns to face you instead of standing side on
+            if (abs(gap) < TURN_DEADZONE && age > TURN_DEADZONE.toInt()) {
+                return Attending.random(random)
+            }
             if (abs(gap) > TURN_DEADZONE) {
                 avatar.facing = if (gap < 0) Facing.LEFT else Facing.RIGHT
             }
@@ -211,7 +247,10 @@ class Cheering(private val duration: Int) : Behavior() {
 /** Jumping out of her skin: something happened where she was standing. */
 class Startled(private val duration: Int) : Behavior() {
     override val animation = Animation(
-        frames(Sprite.STARTLE_SIDE_0, Sprite.STARTLE_SIDE_1, Sprite.STARTLE_SIDE_2, hold = 4),
+        left = frames(Sprite.STARTLE_LEFT_0, Sprite.STARTLE_LEFT_1, Sprite.STARTLE_LEFT_2,
+                      hold = 4),
+        right = frames(Sprite.STARTLE_RIGHT_0, Sprite.STARTLE_RIGHT_1, Sprite.STARTLE_RIGHT_2,
+                       hold = 4),
     )
 
     override fun step(avatar: Avatar, environment: Environment, random: Random): Behavior? =
@@ -239,8 +278,10 @@ class Flustered(private val duration: Int) : Behavior() {
 /** Turned away, looking at the floor. For when she has been ignored a while. */
 class Sulking(private val duration: Int) : Behavior() {
     override val animation = Animation(
-        frames(Sprite.DOWNCAST_SIDE_0, Sprite.DOWNCAST_SIDE_1, Sprite.DOWNCAST_SIDE_2,
-               Sprite.DOWNCAST_SIDE_3, hold = 14),
+        left = frames(Sprite.DOWNCAST_LEFT_0, Sprite.DOWNCAST_LEFT_1, Sprite.DOWNCAST_LEFT_2,
+                      Sprite.DOWNCAST_LEFT_3, hold = 14),
+        right = frames(Sprite.DOWNCAST_RIGHT_0, Sprite.DOWNCAST_RIGHT_1,
+                       Sprite.DOWNCAST_RIGHT_2, Sprite.DOWNCAST_RIGHT_3, hold = 14),
     )
 
     override fun step(avatar: Avatar, environment: Environment, random: Random): Behavior? =
@@ -270,12 +311,78 @@ class Dozing(private val duration: Int) : Behavior() {
     }
 }
 
+/**
+ * She has found something and is carrying it around, and then sits down with it.
+ *
+ * Two phases in one behaviour rather than two behaviours, because the point is the sequence:
+ * a character who picks something up and then puts it down has a reason to be walking, and one
+ * who simply walks does not.
+ */
+class Carrying(private val duration: Int) : Behavior() {
+    private val walksFor = duration * 2 / 3
+
+    override val animation: Animation
+        get() = if (age < walksFor) carryCycle else holdPose
+
+    override fun step(avatar: Avatar, environment: Environment, random: Random): Behavior? {
+        if (age < walksFor) {
+            val area = environment.walkableArea()
+            val step = Physics.WALK_SPEED * environment.spriteScale
+            val direction = if (avatar.facing == Facing.LEFT) -1f else 1f
+            var x = avatar.position.x + step * direction
+
+            if (x <= area.minX) {
+                x = area.minX
+                avatar.facing = Facing.RIGHT
+            } else if (x >= area.maxX) {
+                x = area.maxX
+                avatar.facing = Facing.LEFT
+            }
+            avatar.position = Point(x, avatar.position.y)
+        }
+        return if (age >= duration) pickIdle(random, environment, avatar) else null
+    }
+
+    companion object {
+        fun random(random: Random) = Carrying(random.nextInt(200, 340))
+    }
+}
+
+/** Turned towards you, doing nothing in particular. */
+class Attending(private val duration: Int) : Behavior() {
+    override val animation = idleFront
+
+    override fun step(avatar: Avatar, environment: Environment, random: Random): Behavior? =
+        if (age >= duration) pickIdle(random, environment, avatar) else null
+
+    companion object {
+        fun random(random: Random) = Attending(random.nextInt(50, 120))
+    }
+}
+
+/** Hands up: she was asked for something she has not got. */
+class Worried(private val duration: Int) : Behavior() {
+    override val animation = worried
+
+    override fun step(avatar: Avatar, environment: Environment, random: Random): Behavior? =
+        if (age >= duration) pickIdle(random, environment, avatar) else null
+
+    companion object {
+        fun random(random: Random) = Worried(random.nextInt(45, 80))
+    }
+}
+
 class Walking(
     private val speed: Float,
     private val duration: Int,
     running: Boolean = false,
+    stroll: Boolean = false,
 ) : Behavior() {
-    override val animation = if (running) runCycle else walkCycle
+    override val animation = when {
+        running -> runCycle
+        stroll -> strollCycle
+        else -> walkCycle
+    }
 
     override fun step(avatar: Avatar, environment: Environment, random: Random): Behavior? {
         val area = environment.walkableArea()
@@ -297,7 +404,8 @@ class Walking(
     }
 
     companion object {
-        fun randomWalk(random: Random) = Walking(Physics.WALK_SPEED, random.nextInt(80, 250))
+        fun randomWalk(random: Random) =
+            Walking(Physics.WALK_SPEED, random.nextInt(80, 250), stroll = random.nextBoolean())
 
         fun randomRun(random: Random) =
             Walking(Physics.RUN_SPEED, random.nextInt(40, 120), running = true)
@@ -464,8 +572,9 @@ internal fun pickIdle(random: Random, environment: Environment, avatar: Avatar):
         17 to { r -> Standing.random(r) },
         22 to { r -> Sitting.random(r) },
         9 to { r -> Cheering.random(r) },
-        11 to { r -> Eating.random(r) },
-        6 to { r -> Sulking.random(r) },
+        10 to { r -> Eating.random(r) },
+        5 to { r -> Sulking.random(r) },
+        8 to { r -> Carrying.random(r) },
     )
 
     // Only offer small talk when there is something to say, nothing else is playing, and she

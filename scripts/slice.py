@@ -41,11 +41,17 @@ DESTINATIONS = [
 CELL_WIDTH = 32
 CELL_HEIGHT = 36
 
-Cut = namedtuple("Cut", "sheet row cols name numbered")
+Cut = namedtuple("Cut", "sheet row cols name numbered mirror")
 
 
-def cut(sheet, row, first, last, name, numbered=True):
-    return Cut(sheet, row, (first, last), name, numbered)
+def cut(sheet, row, first, last, name, numbered=True, mirror=None):
+    """One row of a sheet.
+
+    [mirror] names a flipped copy to write alongside it. Her art is drawn per direction rather
+    than mirrored, which is better — but several of these rows exist facing one way only, and a
+    left-facing sprite shown while she walks right is worse than a flipped one.
+    """
+    return Cut(sheet, row, (first, last), name, numbered, mirror)
 
 
 # Where every frame she has actually comes from.
@@ -74,19 +80,22 @@ CUTS = [
     # Fila 4: de pie de lado con el pelo moviéndose. No es un saludo — se llamó así al
     # principio mirando la hoja de lejos, y es una pose de estar quieta, que resulta ser
     # bastante más útil: el sprite de estar de pie era un único frame congelado.
-    cut("miku6.png", 4, 1, 4, "sway_left"),
-    cut("miku6.png", 4, 5, 8, "sway_right"),
+    # Fila 4: un SEGUNDO ciclo de andar, no una pose de estar quieta. Se llamó "sway" y se
+    # usó como pose de reposo, y el resultado fue justo lo que parece: mueve las piernas sin
+    # avanzar. Ahora es lo que es, un andar alternativo.
+    cut("miku6.png", 4, 1, 4, "stroll_left"),
+    cut("miku6.png", 4, 5, 8, "stroll_right"),
     cut("miku6.png", 6, 1, 4, "idle_front"),
 
     # --- miku4.png (4 x 10): una hoja entera sin tocar ----------------------------------
     # Mismo estilo y misma escala que miku.png, comprobado poniendo una fila al lado de otra
     cut("miku4.png", 2, 1, 3, "worry_front"),
     cut("miku4.png", 3, 1, 3, "fluster_front"),
-    cut("miku4.png", 6, 1, 4, "downcast_side"),
-    cut("miku4.png", 7, 1, 4, "idle_side"),
+    cut("miku4.png", 6, 1, 4, "downcast_left", mirror="downcast_right"),
+    cut("miku4.png", 7, 1, 4, "idle_left", mirror="idle_right"),
     cut("miku4.png", 8, 1, 3, "hold_sit"),
-    cut("miku4.png", 9, 1, 3, "startle_side"),
-    cut("miku4.png", 10, 1, 4, "carry_side"),
+    cut("miku4.png", 9, 1, 3, "startle_left", mirror="startle_right"),
+    cut("miku4.png", 10, 1, 4, "carry_left", mirror="carry_right"),
 ]
 
 # Frames that are not in any sheet: they were edited by hand at some point and the source is
@@ -114,7 +123,7 @@ def slice_all(only=None):
     opened = {}
     written = skipped = 0
 
-    for name_of_sheet, row, (first, last), name, numbered in CUTS:
+    for name_of_sheet, row, (first, last), name, numbered, mirror in CUTS:
         if only and only not in name:
             continue
 
@@ -136,9 +145,14 @@ def slice_all(only=None):
                 skipped += 1
                 continue
             frame.save(OUT / (f"{name}_{index}.png" if numbered else f"{name}.png"))
+            if mirror:
+                flipped = frame.transpose(Image.FLIP_LEFT_RIGHT)
+                flipped.save(OUT / (f"{mirror}_{index}.png" if numbered else f"{mirror}.png"))
+                written += 1
             index += 1
             written += 1
-        print(f"  {name:16s} {index} frames  ({name_of_sheet} fila {row})")
+        espejo = f" + {mirror}" if mirror else ""
+        print(f"  {name:16s}{espejo:17s} {index} frames  ({name_of_sheet} fila {row})")
 
     print(f"\n{written} frames escritos en {OUT}"
           + (f", {skipped} celdas vacías saltadas" if skipped else ""))

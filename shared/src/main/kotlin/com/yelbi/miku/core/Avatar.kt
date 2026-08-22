@@ -263,6 +263,11 @@ class AvatarEngine(
         if (!avatar.held) avatar.switchTo(Flustered.random(random))
     }
 
+    /** Hands up: she was asked for something she has not got. */
+    fun worry() {
+        if (!avatar.held) avatar.switchTo(Worried.random(random))
+    }
+
     /** Turns away and looks at the floor. */
     fun sulk() {
         if (!avatar.held) avatar.switchTo(Sulking.random(random))

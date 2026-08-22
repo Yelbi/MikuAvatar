@@ -219,6 +219,7 @@ class Voice(private val settings: VoiceSettings = VoiceSettings.load()) {
     fun prewarm(lines: List<String>) {
         if (!settings.usesPiper) return
         Thread {
+            tidy()
             lines.map(::spokenForm).filter { it.isNotBlank() }.forEach { line ->
                 if (cached(line) != null) return@forEach
                 runCatching {
@@ -228,6 +229,24 @@ class Voice(private val settings: VoiceSettings = VoiceSettings.load()) {
             }
         }.apply { isDaemon = true; name = "miku-voice-warm"; priority = Thread.MIN_PRIORITY }
             .start()
+    }
+
+    /**
+     * Keeps the recordings from growing for ever.
+     *
+     * Her fixed lines are a few dozen, but anything she is asked often enough ends up here too,
+     * and nothing was ever removing it. The oldest go first: the point of the cache is the
+     * lines she says constantly, and those are the ones that keep being touched.
+     */
+    private fun tidy() {
+        runCatching {
+            val kept = File(Platform.cache, "miku-avatar/voice")
+                .listFiles { file -> file.extension == "wav" }
+                ?.sortedByDescending { it.lastModified() }
+                ?: return
+            if (kept.size <= MAX_RECORDINGS) return
+            kept.drop(MAX_RECORDINGS).forEach { it.delete() }
+        }
     }
 
     /** The file this line was last spoken from, if it is still there. */
@@ -300,6 +319,13 @@ class Voice(private val settings: VoiceSettings = VoiceSettings.load()) {
             .start()
 
     private companion object {
+        /**
+         * How many of her lines to keep. About fifty are fixed and the rest is whatever she
+         * has been saying lately; at roughly forty kilobytes each this is some twenty
+         * megabytes, which is a fair price for never waiting for piper twice.
+         */
+        const val MAX_RECORDINGS = 500
+
         /** Smaller than this and the file is a header with nothing behind it. */
         const val EMPTY_WAV = 128L
 

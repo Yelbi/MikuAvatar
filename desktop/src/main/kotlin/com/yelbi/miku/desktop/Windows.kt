@@ -51,17 +51,23 @@ private data class HyprMonitor(val activeWorkspace: HyprWorkspace = HyprWorkspac
  * The answer is cached briefly — this is consulted every tick, and a subprocess twenty-five
  * times a second would be indefensible.
  */
-class WindowLedges(private val cacheMillis: Long = 700) {
+class WindowLedges(cacheMillis: Long = 700) {
 
     /**
-     * Throws away what is known about the windows.
+     * The window edges, worked out on a thread of its own.
      *
-     * Called when the compositor says something moved, which is the whole reason the cache
-     * can be long now: it used to expire on a timer because nothing else would ever tell it.
+     * Read from the clock that draws her, so it must never be the thing that runs `hyprctl`:
+     * a compositor that takes a moment to answer would be a moment of frozen avatar.
      */
-    fun invalidate() {
-        lastLook = 0
-    }
+    private val looked = Refreshed(emptyList<Ledge>(), cacheMillis, "ledges") { look() }
+
+    /**
+     * Asks for a fresh look now.
+     *
+     * Called when the compositor says something moved, which is the whole reason the interval
+     * can be long: it used to expire on a timer because nothing else would ever tell it.
+     */
+    fun invalidate() = looked.refresh()
 
     /** Where the focused window is, or null when nothing is focused or it cannot be asked. */
     fun focusedArea(): Area? {
@@ -85,20 +91,7 @@ class WindowLedges(private val cacheMillis: Long = 700) {
     private val hyprctl: String? = which("hyprctl")
     private val json = Json { ignoreUnknownKeys = true }
 
-    @Volatile
-    private var cached: List<Ledge> = emptyList()
-
-    @Volatile
-    private var lastLook = 0L
-
-    val ledges: List<Ledge>
-        get() {
-            val now = System.currentTimeMillis()
-            if (now - lastLook < cacheMillis) return cached
-            lastLook = now
-            cached = look()
-            return cached
-        }
+    val ledges: List<Ledge> get() = looked.current
 
     private fun look(): List<Ledge> {
         val binary = hyprctl ?: return emptyList()

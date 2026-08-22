@@ -93,17 +93,27 @@ enum class Sprite(val file: String) {
     SING_4("sing_4.png"),
     SING_5("sing_5.png"),
 
-    // Standing still with her hair moving. The old standing pose was a single frame held
-    // indefinitely, which reads as a paused video the moment you look at it.
-    SWAY_LEFT_0("sway_left_0.png"),
-    SWAY_LEFT_1("sway_left_1.png"),
-    SWAY_LEFT_2("sway_left_2.png"),
-    SWAY_LEFT_3("sway_left_3.png"),
+    // A second walk cycle, so she does not always move the same way
+    STROLL_LEFT_0("stroll_left_0.png"),
+    STROLL_LEFT_1("stroll_left_1.png"),
+    STROLL_LEFT_2("stroll_left_2.png"),
+    STROLL_LEFT_3("stroll_left_3.png"),
 
-    SWAY_RIGHT_0("sway_right_0.png"),
-    SWAY_RIGHT_1("sway_right_1.png"),
-    SWAY_RIGHT_2("sway_right_2.png"),
-    SWAY_RIGHT_3("sway_right_3.png"),
+    STROLL_RIGHT_0("stroll_right_0.png"),
+    STROLL_RIGHT_1("stroll_right_1.png"),
+    STROLL_RIGHT_2("stroll_right_2.png"),
+    STROLL_RIGHT_3("stroll_right_3.png"),
+
+    // Standing still, side on. Barely moves, which is the point.
+    IDLE_LEFT_0("idle_left_0.png"),
+    IDLE_LEFT_1("idle_left_1.png"),
+    IDLE_LEFT_2("idle_left_2.png"),
+    IDLE_LEFT_3("idle_left_3.png"),
+
+    IDLE_RIGHT_0("idle_right_0.png"),
+    IDLE_RIGHT_1("idle_right_1.png"),
+    IDLE_RIGHT_2("idle_right_2.png"),
+    IDLE_RIGHT_3("idle_right_3.png"),
 
     // Facing you, doing nothing in particular
     IDLE_FRONT_0("idle_front_0.png"),
@@ -122,31 +132,39 @@ enum class Sprite(val file: String) {
     WORRY_FRONT_2("worry_front_2.png"),
 
     // Jumping out of her skin, motion lines and all
-    STARTLE_SIDE_0("startle_side_0.png"),
-    STARTLE_SIDE_1("startle_side_1.png"),
-    STARTLE_SIDE_2("startle_side_2.png"),
+    STARTLE_LEFT_0("startle_left_0.png"),
+    STARTLE_LEFT_1("startle_left_1.png"),
+    STARTLE_LEFT_2("startle_left_2.png"),
+
+    STARTLE_RIGHT_0("startle_right_0.png"),
+    STARTLE_RIGHT_1("startle_right_1.png"),
+    STARTLE_RIGHT_2("startle_right_2.png"),
 
     // Sulking: turned away, looking at the floor
-    DOWNCAST_SIDE_0("downcast_side_0.png"),
-    DOWNCAST_SIDE_1("downcast_side_1.png"),
-    DOWNCAST_SIDE_2("downcast_side_2.png"),
-    DOWNCAST_SIDE_3("downcast_side_3.png"),
+    DOWNCAST_LEFT_0("downcast_left_0.png"),
+    DOWNCAST_LEFT_1("downcast_left_1.png"),
+    DOWNCAST_LEFT_2("downcast_left_2.png"),
+    DOWNCAST_LEFT_3("downcast_left_3.png"),
 
-    // Standing side on with nothing to do
-    IDLE_SIDE_0("idle_side_0.png"),
-    IDLE_SIDE_1("idle_side_1.png"),
-    IDLE_SIDE_2("idle_side_2.png"),
-    IDLE_SIDE_3("idle_side_3.png"),
+    DOWNCAST_RIGHT_0("downcast_right_0.png"),
+    DOWNCAST_RIGHT_1("downcast_right_1.png"),
+    DOWNCAST_RIGHT_2("downcast_right_2.png"),
+    DOWNCAST_RIGHT_3("downcast_right_3.png"),
 
     // Carrying something, sitting down with it and walking with it
     HOLD_SIT_0("hold_sit_0.png"),
     HOLD_SIT_1("hold_sit_1.png"),
     HOLD_SIT_2("hold_sit_2.png"),
 
-    CARRY_SIDE_0("carry_side_0.png"),
-    CARRY_SIDE_1("carry_side_1.png"),
-    CARRY_SIDE_2("carry_side_2.png"),
-    CARRY_SIDE_3("carry_side_3.png");
+    CARRY_LEFT_0("carry_left_0.png"),
+    CARRY_LEFT_1("carry_left_1.png"),
+    CARRY_LEFT_2("carry_left_2.png"),
+    CARRY_LEFT_3("carry_left_3.png"),
+
+    CARRY_RIGHT_0("carry_right_0.png"),
+    CARRY_RIGHT_1("carry_right_1.png"),
+    CARRY_RIGHT_2("carry_right_2.png"),
+    CARRY_RIGHT_3("carry_right_3.png");
 
     companion object {
         const val CELL_WIDTH = 32

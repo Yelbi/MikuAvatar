@@ -32,11 +32,8 @@ class Awareness(
     private val hyprctl: String? = which("hyprctl")
     private val json = Json { ignoreUnknownKeys = true }
 
-    @Volatile
-    private var cachedApp: String? = null
-
-    @Volatile
-    private var lastLook = 0L
+    /** The focused window's class, looked up on a thread of its own. */
+    private val focused = Refreshed<String?>(null, CACHE_MILLIS, "active-window") { look() }
 
     /** Lines that fit the moment, to be mixed in with her usual ones. */
     fun remarks(): List<String> = buildList {
@@ -101,14 +98,11 @@ class Awareness(
         }
     }
 
-    /** The focused window's class, asked of the compositor and cached. */
-    private fun activeApp(): String? {
-        val binary = hyprctl ?: return null
-        val now = System.currentTimeMillis()
-        if (now - lastLook < CACHE_MILLIS) return cachedApp
-        lastLook = now
+    private fun activeApp(): String? = focused.current
 
-        cachedApp = runCatching {
+    private fun look(): String? {
+        val binary = hyprctl ?: return null
+        return runCatching {
             val process = ProcessBuilder(binary, "activewindow", "-j")
                 .redirectError(ProcessBuilder.Redirect.DISCARD)
                 .start()
@@ -116,8 +110,6 @@ class Awareness(
             process.waitFor(3, TimeUnit.SECONDS)
             json.decodeFromString(ActiveWindow.serializer(), output).windowClass.ifBlank { null }
         }.getOrNull()
-
-        return cachedApp
     }
 
     private companion object {
