@@ -200,6 +200,10 @@ class Session(private val scope: CoroutineScope) {
     private suspend fun getOutOfTheWay(startled: Boolean) {
         if (engine.avatar.held || onStage != null || engine.isAirborne) return
 
+        // Hanging off a window is somewhere she was deliberately put. Walking her off it to
+        // uncover the window underneath undoes the one thing the user actually asked for.
+        if (engine.isPerched) return
+
         val area = withContext(Dispatchers.IO) { environment.windows.focusedArea() } ?: return
         val here = engine.avatar.position
         if (!area.holds(here.x, here.y)) return

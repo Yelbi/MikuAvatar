@@ -31,6 +31,20 @@ sealed class Behavior {
 
 private fun frames(vararg sprites: Sprite, hold: Int) = sprites.map { Frame(it, hold) }
 
+/**
+ * The ledge holding her up at this point, if any.
+ *
+ * Walking only ever moves her sideways, so without this she keeps whatever height she had:
+ * step off the end of a window and she carries on through the air at window height, treating
+ * the top edge as a floor that extends across the whole screen.
+ */
+private fun Environment.floorUnder(x: Float, y: Float): Ledge? =
+    ledges.firstOrNull { it.holds(x) && abs(it.y - y) <= Ledge.DRIFT }
+
+/** True when she is standing on nothing: above the floor, with no ledge beneath her. */
+private fun Environment.overThinAir(x: Float, y: Float): Boolean =
+    y < walkableArea().maxY - 1f && floorUnder(x, y) == null
+
 /** The four-step walk cycle, with its own artwork for each direction. */
 private val walkCycle = Animation(
     left = frames(Sprite.WALK_LEFT_0, Sprite.WALK_LEFT_1, Sprite.WALK_LEFT_2, Sprite.WALK_LEFT_3, hold = 5),
@@ -339,6 +353,7 @@ class Carrying(private val duration: Int) : Behavior() {
                 avatar.facing = Facing.LEFT
             }
             avatar.position = Point(x, avatar.position.y)
+            if (environment.overThinAir(x, avatar.position.y)) return Falling()
         }
         return if (age >= duration) pickIdle(random, environment, avatar) else null
     }
@@ -399,6 +414,9 @@ class Walking(
             avatar.facing = Facing.LEFT
         }
         avatar.position = Point(x, avatar.position.y)
+
+        // Walked off the end of whatever she was standing on
+        if (environment.overThinAir(x, avatar.position.y)) return Falling()
 
         return if (age >= duration) pickIdle(random, environment, avatar) else null
     }
@@ -557,11 +575,15 @@ internal fun pickIdle(random: Random, environment: Environment, avatar: Avatar):
     // In the small hours she mostly dozes. Not a mood: a screen that stops moving at two in
     // the morning is the difference between company and a distraction.
     if (environment.isLateNight) {
+        // Quieter, not switched off. Dozing most of the time and still up for a wander now
+        // and then: an avatar that stops entirely is indistinguishable from a frozen one, and
+        // that distinction has cost enough already.
         val sleepy = mutableListOf<Pair<Int, (Random) -> Behavior>>(
-            58 to { r -> Dozing.random(r) },
-            14 to { r -> Sitting.random(r) },
-            10 to { r -> Standing.random(r) },
-            8 to { r -> Walking.randomWalk(r) },
+            38 to { r -> Dozing.random(r) },
+            20 to { r -> Sitting.random(r) },
+            16 to { r -> Standing.random(r) },
+            18 to { r -> Walking.randomWalk(r) },
+            8 to { r -> Carrying.random(r) },
         )
         return weighted(sleepy, random)
     }

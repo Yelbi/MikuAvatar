@@ -323,6 +323,9 @@ class AvatarEngine(
         if (avatar.behavior is Singing) avatar.switchTo(Standing.random(random))
     }
 
+    /** Whether she is hanging off the top of one of the user's windows. */
+    val isPerched: Boolean get() = avatar.behavior is Perched
+
     /** Whether she is still on her way down. Nothing she is told to do will survive it. */
     val isAirborne: Boolean
         get() = avatar.behavior is Falling || avatar.behavior is Landing

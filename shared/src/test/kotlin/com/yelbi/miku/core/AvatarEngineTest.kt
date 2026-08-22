@@ -440,3 +440,62 @@ class KeepingQuietTest {
         assertTrue(!engine.isQuiet)
     }
 }
+
+/**
+ * Walking only ever moves her sideways, so anything that leaves her above the floor has to put
+ * her back down. Otherwise she walks off the end of a window and keeps going through the air at
+ * window height, treating the top edge as a floor across the whole screen.
+ */
+class WalkingOffLedgesTest {
+
+    private fun engineOn(ledges: List<Ledge>, start: Point): AvatarEngine {
+        val environment = object : Environment {
+            override val screen = Bounds(0, 0, 1000, 800)
+            override val pointer: Point? = null
+            override val spriteScale = 1f
+            override val smallTalk = emptyList<String>()
+            override val otherAudioPlaying = false
+            override val ledges = ledges
+        }
+        return AvatarEngine(environment, start, Random(4))
+    }
+
+    @Test
+    fun `she falls when she walks off the end of a window`() {
+        // Un alféizar corto, y ella andando hacia su borde derecho
+        val ledge = Ledge(left = 300, right = 400, y = 500)
+        val engine = engineOn(listOf(ledge), Point(395f, 500f))
+        engine.avatar.facing = Facing.RIGHT
+        engine.avatar.switchTo(Walking(4f, 200))
+
+        repeat(20) { engine.tick() }
+
+        assertTrue(engine.avatar.position.y > 500f,
+            "debería haberse caído, y sigue a ${engine.avatar.position.y}")
+    }
+
+    @Test
+    fun `she keeps walking while the window is still under her`() {
+        val ledge = Ledge(left = 100, right = 900, y = 500)
+        val engine = engineOn(listOf(ledge), Point(300f, 500f))
+        engine.avatar.facing = Facing.RIGHT
+        engine.avatar.switchTo(Walking(2f, 200))
+
+        repeat(20) { engine.tick() }
+
+        assertEquals(500f, engine.avatar.position.y, "no debería caerse de un alféizar largo")
+        assertTrue(engine.avatar.position.x > 300f, "y debería haber avanzado")
+    }
+
+    @Test
+    fun `on the floor she just walks`() {
+        val engine = engineOn(emptyList(), Point(300f, 800f))
+        engine.avatar.facing = Facing.RIGHT
+        engine.avatar.switchTo(Walking(2f, 200))
+
+        repeat(20) { engine.tick() }
+
+        assertEquals(800f, engine.avatar.position.y)
+        assertTrue(engine.avatar.position.x > 300f)
+    }
+}

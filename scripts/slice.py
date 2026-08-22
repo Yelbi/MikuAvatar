@@ -92,10 +92,12 @@ CUTS = [
     cut("miku4.png", 2, 1, 3, "worry_front"),
     cut("miku4.png", 3, 1, 3, "fluster_front"),
     cut("miku4.png", 6, 1, 4, "downcast_left", mirror="downcast_right"),
-    cut("miku4.png", 7, 1, 4, "idle_left", mirror="idle_right"),
+    # Ojo con el sentido: estas dos filas están dibujadas mirando a la DERECHA, al revés que
+    # las de andar. Nombrarlas al revés hizo que caminara de espaldas con el puerro en la mano.
+    cut("miku4.png", 7, 1, 4, "idle_right", mirror="idle_left"),
     cut("miku4.png", 8, 1, 3, "hold_sit"),
     cut("miku4.png", 9, 1, 3, "startle_left", mirror="startle_right"),
-    cut("miku4.png", 10, 1, 4, "carry_left", mirror="carry_right"),
+    cut("miku4.png", 10, 1, 4, "carry_right", mirror="carry_left"),
 ]
 
 # Frames that are not in any sheet: they were edited by hand at some point and the source is
