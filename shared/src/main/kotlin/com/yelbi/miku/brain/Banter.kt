@@ -43,11 +43,21 @@ class Banter(private val random: Random = Random.Default) {
         else -> null
     }
 
-    private companion object {
-        /** How many recent lines to keep out of the running. */
-        const val MEMORY = 4
+    companion object {
+        /**
+         * Everything she might say without being asked to think about it.
+         *
+         * Handed to the voice at startup so the first one of each is not the slow one: these
+         * are the lines she repeats all day, and a greeting that takes half a second to
+         * appear is the difference between answering and loading.
+         */
+        val everything: List<String>
+            get() = SETTLING + ROAMING + SPEAKING_AGAIN + COMING + DANCING + SKIPPING + STOPPING
 
-        val SETTLING = listOf(
+        /** How many recent lines to keep out of the running. */
+        private const val MEMORY = 4
+
+        private val SETTLING = listOf(
             "Vale, aquí me quedo.",
             "Hecho. No me muevo ni un píxel.",
             "Me siento aquí y te dejo trabajar.",
@@ -56,7 +66,7 @@ class Banter(private val random: Random = Random.Default) {
             "Aquí me tienes, sin moverme. Estás muy concentrado hoy, ¿eh?",
         )
 
-        val ROAMING = listOf(
+        private val ROAMING = listOf(
             "¡Libre otra vez!",
             "¡Bien! Se me estaban durmiendo las piernas.",
             "Uf, ya era hora de estirarse.",
@@ -64,7 +74,7 @@ class Banter(private val random: Random = Random.Default) {
             "¡Suelta! Cuidado con el ratón, que me lo llevo por delante.",
         )
 
-        val SPEAKING_AGAIN = listOf(
+        private val SPEAKING_AGAIN = listOf(
             "¡Ya era hora! ¿Qué me he perdido?",
             "¡He vuelto! Tenía un montón de cosas guardadas.",
             "Buah, qué largo se me ha hecho. ¿Terminaste?",
@@ -72,28 +82,28 @@ class Banter(private val random: Random = Random.Default) {
             "¿Ya? ¡Cuéntame algo!",
         )
 
-        val COMING = listOf(
+        private val COMING = listOf(
             "¡Voy!",
             "Ya voy, ya voy.",
             "Allá voy. Apártate un poco.",
             "Voy corriendo.",
         )
 
-        val DANCING = listOf(
+        private val DANCING = listOf(
             "¡Mírame!",
             "Va por ti.",
             "¡Un poquito de ritmo nunca viene mal!",
             "Espera que me sé una coreografía para esto.",
         )
 
-        val SKIPPING = listOf(
+        private val SKIPPING = listOf(
             "Vale, siguiente.",
             "Esa no, ya. La cambio.",
             "Siguiente en la lista.",
             "Como quieras, va otra.",
         )
 
-        val STOPPING = listOf(
+        private val STOPPING = listOf(
             "Vale, lo dejo.",
             "Corto aquí.",
             "Hecho. Cuando quieras seguimos.",

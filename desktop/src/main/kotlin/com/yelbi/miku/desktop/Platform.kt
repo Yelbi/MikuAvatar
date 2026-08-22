@@ -32,6 +32,20 @@ object Platform {
             File(home, ".local/share")
         }
 
+    /**
+     * Where things live that are worth keeping but not worth backing up.
+     *
+     * Her recorded lines go here: losing them costs a few hundred milliseconds the next time
+     * she says each one, and nothing else.
+     */
+    val cache: File
+        get() = if (isWindows) {
+            File(System.getenv("LOCALAPPDATA") ?: File(home, "AppData/Local").path, "Miku/cache")
+        } else {
+            System.getenv("XDG_CACHE_HOME")?.takeIf { it.isNotBlank() }?.let(::File)
+                ?: File(home, ".cache")
+        }
+
     val settingsFile: File get() = File(config, "config.properties")
 
     val memoryFile: File get() = File(dataDir("miku-avatar"), "memory.json")

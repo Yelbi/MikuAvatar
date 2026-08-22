@@ -20,6 +20,7 @@
 #   ./miku.sh --roam       que vuelva a moverse
 #   ./miku.sh --hush       que deje de hablar sola
 #   ./miku.sh --tell "..."  decirle algo sin abrir la ventana
+#   ./miku.sh --voice-try   escuchar la misma frase a varios tonos y elegir
 #   ./miku.sh --speak      que vuelva a hablar sola
 #   ./miku.sh --sync       iguala su memoria y le pasa las canciones al móvil
 #   ./miku.sh --songs      dónde poner sus canciones y cuáles tiene
@@ -142,6 +143,41 @@ case "${1:-}" in
 
         echo "Reproduciendo $2 con tono $PITCH..."
         pw-play "$OUT" 2>/dev/null || paplay "$OUT" 2>/dev/null || aplay -q "$OUT" 2>/dev/null
+        exit 0
+        ;;
+
+    --voice-try)
+        # Una escalera de tonos con la voz que tenga puesta, para elegir de oído.
+        VOICES="$HOME/.local/share/miku-voices"
+        PIPER="$HOME/.local/opt/piper/piper"
+        MODEL="$(grep '^voice.model' "$CONFIG" 2>/dev/null | cut -d= -f2-)"
+        [ -n "$2" ] && MODEL="$VOICES/$2.onnx"
+        [ -f "$MODEL" ] || { echo "No encuentro la voz: $MODEL" >&2; exit 1; }
+        echo "Voz: $(basename "$MODEL" .onnx)"
+        FRASE="Hola, soy Miku. ¿Te gusta cómo sueno así?"
+        for PITCH in 1.00 1.15 1.25 1.35 1.45; do
+            OUT="$TMPDIR/miku-tono-$PITCH.wav"
+            # Se estira al sintetizar y se acelera al reproducir: sube el tono sin que
+            # hable más rápido, y sin pasar por ffmpeg.
+            SCALE=$(awk "BEGIN{printf \"%.4f\", $PITCH}")
+            printf '%s\n' "$FRASE" | "$PIPER" --model "$MODEL" --length_scale "$SCALE" \
+                --output_file "$OUT" 2>/dev/null
+            python3 - "$OUT" "$PITCH" <<'PY'
+import sys
+b=bytearray(open(sys.argv[1],"rb").read()); k=float(sys.argv[2])
+rd=lambda a:int.from_bytes(b[a:a+4],"little")
+ch=int.from_bytes(b[22:24],"little"); bits=int.from_bytes(b[34:36],"little")
+nuevo=int(rd(24)*k)
+b[24:28]=nuevo.to_bytes(4,"little"); b[28:32]=(nuevo*ch*(bits//8)).to_bytes(4,"little")
+open(sys.argv[1],"wb").write(bytes(b))
+PY
+            echo "  tono $PITCH"
+            pw-play "$OUT" 2>/dev/null || paplay "$OUT" 2>/dev/null || aplay -q "$OUT" 2>/dev/null
+            sleep 0.3
+        done
+        echo
+        echo "El que te guste, ponlo en $CONFIG:"
+        echo "  voice.pitch=<el número>"
         exit 0
         ;;
 

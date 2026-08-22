@@ -140,6 +140,11 @@ class Session(private val scope: CoroutineScope) {
 
     init {
         desktopEvents.start()
+
+        // Her fixed lines, recorded before anyone asks for them. Every acknowledgement, every
+        // "¿sí?" when you call her: said once each in the background at startup, and instant
+        // for the rest of the session.
+        voice.prewarm(Banter.everything + ANSWERING + HUSHED + CONCERT_CLOSERS + MIKU_GREETING)
     }
 
     init {

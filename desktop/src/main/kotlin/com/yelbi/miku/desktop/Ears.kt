@@ -272,15 +272,27 @@ class Ears(
         const val DEFAULT_SILENCE = "0.7"
 
         /**
-         * The model that transcribes what she is actually asked. Measured on this machine
-         * for a three-second sentence: tiny 0.30 s, base 0.46 s, small 1.71 s. Small is the
-         * default because a misheard order is worse than a slower one, but base is a second
-         * and a quarter faster if that trade looks different to you.
+         * The model that transcribes what she is actually asked.
+         *
+         * Measured here on a three-second sentence: tiny 0.30 s, base 0.46 s, small 1.71 s.
+         * Small was the default on the grounds that a misheard order is worse than a slow
+         * one, and that was the wrong trade: a second and a quarter is most of the wait
+         * between finishing a sentence and hearing an answer, and base gets her name and her
+         * orders right once Whisper is told who it is listening to.
+         *
+         * Set `mic.model=small` if you want the accuracy back.
          */
-        const val DEFAULT_MODEL = "small"
+        const val DEFAULT_MODEL = "base"
 
-        /** The model that only has to recognise her name, and runs on everything it hears. */
-        const val DEFAULT_WAKE_MODEL = "tiny"
+        /**
+         * The model that watches for her name.
+         *
+         * The same one on purpose. It means one model in memory instead of two — about four
+         * hundred megabytes rather than eleven hundred — and it means a sentence that turns
+         * out to contain her name does not have to be transcribed a second time by the good
+         * model, because the model that heard it already was the good one.
+         */
+        const val DEFAULT_WAKE_MODEL = "base"
 
         const val MAX_TURN_SECONDS = 180L
         const val MAX_WAIT_SECONDS = 120L

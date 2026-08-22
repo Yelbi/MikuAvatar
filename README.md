@@ -136,13 +136,39 @@ In `~/.config/miku-avatar/config.properties`:
 | --- | --- | --- |
 | `mic.wake` | `true` | listen for her name the rest of the time |
 | `mic.silence` | `0.7` | seconds of quiet that end a sentence |
-| `mic.model` | `small` | the model that reads what she was asked |
-| `mic.wakeModel` | `tiny` | the model that only has to spot her name |
+| `mic.model` | `base` | the model that reads what she was asked |
+| `mic.wakeModel` | `base` | the model that watches for her name |
 
-`mic.model` is the one worth knowing about. Transcribing a three-second sentence takes 1.71 s
-with `small`, 0.46 s with `base` and 0.30 s with `tiny`. `small` is the default because a
-misheard order is worse than a slow one, but `base` takes a second and a quarter off every
-spoken turn if that trade looks different to you.
+Transcribing a three-second sentence takes 1.71 s with `small`, 0.46 s with `base` and 0.30 s
+with `tiny`. `small` was the default on the grounds that a misheard order is worse than a slow
+one, and that was the wrong trade: a second and a quarter is most of the wait between finishing
+a sentence and hearing an answer. Set `mic.model=small` if you want the accuracy back.
+
+Both are the same model on purpose. It halves what is held in memory, and a sentence that turns
+out to contain her name does not have to be read twice — the model that heard it already was
+the good one.
+
+### Her voice
+
+She speaks through piper, pitched up: piper's Spanish voices are all adults, and no amount of
+speed makes an adult sound like Miku.
+
+The pitch costs nothing. A WAV states its own sample rate, so playing it back faster raises the
+pitch, and piper is asked for a correspondingly longer take so the line still lasts as long as
+it should. That used to be an ffmpeg process and a second temporary file per sentence, to do
+arithmetic on four bytes of a header.
+
+**Every line she says is kept**, under `~/.cache/miku-avatar/voice`, and her fixed ones —
+around fifty acknowledgements, greetings and the "¿sí?" when you call her — are recorded in the
+background at startup. Most of what she says is one of those, so most of what she says costs
+opening a file rather than six hundred milliseconds of piper. Delete the folder and it fills up
+again; change the voice or the pitch and the old recordings are simply never looked up.
+
+To find a pitch that sounds like her, listen to a ladder of them:
+
+```sh
+./miku.sh --voice-try
+```
 
 ### Credentials
 

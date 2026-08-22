@@ -148,6 +148,33 @@ class Voice(private val settings: VoiceSettings = VoiceSettings.load()) {
     }
 
     /**
+     * Runs piper over [text] into [wav]. False when it did not produce anything.
+     *
+     * Piper is asked for audio as much longer as it is about to be made shorter: playing it
+     * back faster is what raises the pitch, and stretching it first is what stops that also
+     * making her talk faster.
+     */
+    private fun synthesise(text: String, wav: File): Boolean {
+        val stretched = settings.speed * settings.pitch
+        val synth = ProcessBuilder(
+            settings.piper!!.absolutePath,
+            "--model", settings.model!!.absolutePath,
+            "--length_scale", "%.4f".format(stretched),
+            "--output_file", wav.absolutePath,
+        ).redirectErrorStream(true).start()
+
+        synth.outputStream.use { it.write((text + "\n").toByteArray()) }
+        val log = synth.inputStream.bufferedReader().readText()
+
+        if (!synth.waitFor(30, TimeUnit.SECONDS) || synth.exitValue() != 0) {
+            synth.destroyForcibly()
+            lastError = "piper falló: " + log.trim().takeLast(120).ifBlank { "sin detalle" }
+            return false
+        }
+        return true
+    }
+
+    /**
      * Synthesises to a WAV and plays the file.
      *
      * Piping piper's raw output into a player looks tidier but means passing the sample format
@@ -156,64 +183,112 @@ class Voice(private val settings: VoiceSettings = VoiceSettings.load()) {
      * left to get wrong.
      */
     private fun speakWithPiper(text: String) {
+        // Said before? Then it is already on disk, and the whole synthesis is skipped. Most of
+        // what she says is one of a few dozen lines — every acknowledgement, every greeting,
+        // every "¿sí?" when you call her — so this turns the common case from six hundred
+        // milliseconds of piper into opening a file.
+        cached(text)?.let { ready ->
+            audio.play(ready)
+            audio.lastError?.let { lastError = it }
+            return
+        }
+
         // The file name becomes the stream name, which is how AudioActivity tells her own voice
         // apart from "something else is playing"
         val wav = File.createTempFile("miku-voice", ".wav")
 
-        val synth = ProcessBuilder(
-            settings.piper!!.absolutePath,
-            "--model", settings.model!!.absolutePath,
-            "--length_scale", settings.speed.toString(),
-            "--output_file", wav.absolutePath,
-        ).redirectErrorStream(true).start()
-
-        synth.outputStream.use { it.write((text + "\n").toByteArray()) }
-        val synthLog = synth.inputStream.bufferedReader().readText()
-
-        if (!synth.waitFor(30, TimeUnit.SECONDS) || synth.exitValue() != 0) {
-            synth.destroyForcibly()
+        if (!synthesise(text, wav)) {
             wav.delete()
-            lastError = "piper falló: " + synthLog.trim().takeLast(120).ifBlank { "sin detalle" }
             return
         }
 
         val audible = shiftPitch(wav)
+        val kept = keep(text, audible)
 
         // Piper writes a WAV, and a WAV is the one thing every machine can play unaided
-        audio.play(audible) {
-            wav.delete()
-            if (audible != wav) audible.delete()
-        }
+        audio.play(kept) { if (kept != wav) wav.delete() }
         audio.lastError?.let { lastError = it }
     }
 
     /**
-     * Raises the finished audio in pitch without changing how long it takes to say.
+     * Synthesises [lines] in the background without playing them.
      *
-     * `asetrate` speeds the samples up, which raises pitch and shortens the clip; `atempo`
-     * stretches it back out. Returns the original file when there is nothing to do.
+     * Her fixed lines are known before anyone says anything, so the first "¿sí?" of the session
+     * need not be the slow one.
+     */
+    fun prewarm(lines: List<String>) {
+        if (!settings.usesPiper) return
+        Thread {
+            lines.map(::spokenForm).filter { it.isNotBlank() }.forEach { line ->
+                if (cached(line) != null) return@forEach
+                runCatching {
+                    val wav = File.createTempFile("miku-warm", ".wav")
+                    if (synthesise(line, wav)) keep(line, shiftPitch(wav)) else wav.delete()
+                }
+            }
+        }.apply { isDaemon = true; name = "miku-voice-warm"; priority = Thread.MIN_PRIORITY }
+            .start()
+    }
+
+    /** The file this line was last spoken from, if it is still there. */
+    private fun cached(text: String): File? =
+        cacheFile(text).takeIf { it.isFile && it.length() > EMPTY_WAV }
+
+    /** Files the finished audio under this line, and returns what to play. */
+    private fun keep(text: String, wav: File): File = runCatching {
+        val target = cacheFile(text)
+        target.parentFile?.mkdirs()
+        wav.copyTo(target, overwrite = true)
+        target
+    }.getOrDefault(wav)
+
+    /**
+     * Where a line lives on disk.
+     *
+     * The voice and pitch go into the name: change either and the old recordings are simply
+     * never looked up again, rather than her speaking half a conversation in the previous
+     * voice.
+     */
+    private fun cacheFile(text: String): File {
+        val stamp = "$text|${settings.model?.name}|${settings.speed}|${settings.pitch}"
+        val digest = java.security.MessageDigest.getInstance("SHA-1")
+            .digest(stamp.toByteArray())
+            .joinToString("") { "%02x".format(it) }
+        return File(Platform.cache, "miku-avatar/voice/$digest.wav")
+    }
+
+    /**
+     * Raises the pitch by rewriting four bytes of the WAV header.
+     *
+     * A WAV says in its own header how fast to play its samples. Telling it a higher number
+     * plays them faster, which raises the pitch — and since piper was asked for a
+     * correspondingly longer take, the line still lasts as long as it should.
+     *
+     * This used to be a whole ffmpeg process and a second temporary file per sentence, to do
+     * arithmetic on a header. It is the same result for none of the cost, which matters when
+     * every sentence pays it.
      */
     private fun shiftPitch(wav: File): File {
-        val binary = ffmpeg ?: return wav
         if (settings.pitch == 1.0) return wav
 
-        val shifted = File.createTempFile("miku-voice", ".wav")
-        val rate = (22_050 * settings.pitch).toInt()
+        return runCatching {
+            val bytes = wav.readBytes()
+            // "RIFF....WAVEfmt " — the sample rate is four bytes into the format chunk's body
+            require(bytes.size > 44 && String(bytes, 0, 4) == "RIFF") { "no es un WAV" }
 
-        val process = ProcessBuilder(
-            binary, "-y", "-loglevel", "error",
-            "-i", wav.absolutePath,
-            "-af", "asetrate=$rate,aresample=22050,atempo=${"%.4f".format(1.0 / settings.pitch)}",
-            shifted.absolutePath,
-        ).redirectErrorStream(true).start()
+            val rate = readLittleEndian(bytes, SAMPLE_RATE_AT)
+            val channels = readLittleEndian(bytes, SAMPLE_RATE_AT - 2) and 0xFFFF
+            val bits = readLittleEndian(bytes, SAMPLE_RATE_AT + 10) and 0xFFFF
+            val raised = (rate * settings.pitch).toInt()
 
-        process.inputStream.bufferedReader().readText()
-        return if (process.waitFor(20, TimeUnit.SECONDS) && process.exitValue() == 0 &&
-            shifted.length() > 0
-        ) {
-            shifted
-        } else {
-            shifted.delete()
+            writeLittleEndian(bytes, SAMPLE_RATE_AT, raised)
+            // The byte rate has to agree with it or players compute the wrong duration
+            writeLittleEndian(bytes, SAMPLE_RATE_AT + 4, raised * channels * (bits / 8))
+
+            wav.writeBytes(bytes)
+            wav
+        }.getOrElse {
+            // A header we do not recognise is not worth failing over: she speaks unshifted
             wav
         }
     }
@@ -225,6 +300,25 @@ class Voice(private val settings: VoiceSettings = VoiceSettings.load()) {
             .start()
 
     private companion object {
+        /** Smaller than this and the file is a header with nothing behind it. */
+        const val EMPTY_WAV = 128L
+
+        /** Where the sample rate sits in a plain PCM WAV header. */
+        const val SAMPLE_RATE_AT = 24
+
+        fun readLittleEndian(bytes: ByteArray, at: Int): Int =
+            (bytes[at].toInt() and 0xFF) or
+                ((bytes[at + 1].toInt() and 0xFF) shl 8) or
+                ((bytes[at + 2].toInt() and 0xFF) shl 16) or
+                ((bytes[at + 3].toInt() and 0xFF) shl 24)
+
+        fun writeLittleEndian(bytes: ByteArray, at: Int, value: Int) {
+            bytes[at] = (value and 0xFF).toByte()
+            bytes[at + 1] = ((value shr 8) and 0xFF).toByte()
+            bytes[at + 2] = ((value shr 16) and 0xFF).toByte()
+            bytes[at + 3] = ((value shr 24) and 0xFF).toByte()
+        }
+
         fun which(binary: String): String? =
             System.getenv("PATH")
                 ?.split(':')
