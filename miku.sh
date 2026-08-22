@@ -57,11 +57,38 @@ build() {
 }
 
 stop() {
-    # Por su socket primero. pgrep no siempre la encuentra —depende de qué procesos vea
-    # quien lance esto— y además así se cierra ella sola, guardando lo que recuerda, en vez
-    # de morir de un kill.
-    if python3 - <<'PY'
-import os, socket, sys
+    # Por su socket primero: así se cierra ella sola, guardando lo que recuerda, en vez de
+    # morir de un kill. Pero comprobando que de verdad se ha ido — una interfaz colgada acepta
+    # la conexión, no hace nada con ella, y "Miku cerrada" se convierte en una mentira que
+    # luego impide arrancarla otra vez.
+    socket_quit
+
+    for _ in 1 2 3 4 5 6; do
+        [ -z "$(running_pid)" ] && { echo "Miku cerrada."; return 0; }
+        sleep 1
+    done
+
+    PID="$(running_pid)"
+    if [ -z "$PID" ]; then
+        echo "No estaba corriendo."
+        return 0
+    fi
+
+    echo "No respondió; la cierro a la fuerza." >&2
+    kill $PID 2>/dev/null || true
+    for _ in 1 2 3; do
+        [ -z "$(running_pid)" ] && { echo "Miku cerrada."; return 0; }
+        sleep 1
+    done
+
+    kill -9 $(running_pid) 2>/dev/null || true
+    sleep 1
+    echo "Miku cerrada."
+}
+
+socket_quit() {
+    python3 - <<'PY' 2>/dev/null || true
+import os, socket
 runtime = os.environ.get("XDG_RUNTIME_DIR")
 path = (os.path.join(runtime, "miku-avatar.sock") if runtime and os.path.isdir(runtime)
         else os.path.expanduser("~/.cache/miku-avatar/control.sock"))
@@ -69,22 +96,8 @@ try:
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     s.settimeout(2); s.connect(path); s.sendall(b"quit"); s.close()
 except Exception:
-    sys.exit(1)
+    pass
 PY
-    then
-        sleep 2
-        echo "Miku cerrada."
-        return 0
-    fi
-
-    PID="$(running_pid)"
-    if [ -z "$PID" ]; then
-        echo "No estaba corriendo."
-        return 0
-    fi
-    kill $PID 2>/dev/null || true
-    sleep 1
-    echo "Miku cerrada."
 }
 
 case "${1:-}" in

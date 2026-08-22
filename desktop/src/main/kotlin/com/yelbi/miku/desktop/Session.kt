@@ -86,6 +86,12 @@ class Session(private val scope: CoroutineScope) {
         private set
 
     private val ears = Ears(wakeWord = { wakeWord }, onCalled = ::called)
+
+    /** What the compositor is doing, so she reacts to your desktop instead of ignoring it. */
+    private val desktopEvents = HyprEvents(::onDesktop)
+
+    /** Set while something is fullscreen, so she can be put back as she was afterwards. */
+    private var beforeFullscreen: Pair<Boolean, Boolean>? = null
     private val stage = Stage()
     private val songbook = Songbook(stage.songs)
     private val brain = BrainConfigLoader.load(Platform.settingsFile)?.let { MikuBrain(it, memory) }
@@ -133,12 +139,102 @@ class Session(private val scope: CoroutineScope) {
     var continuous: Boolean by mutableStateOf(true)
 
     init {
+        desktopEvents.start()
+    }
+
+    init {
         // Loading Whisper takes a second, and paying it at startup rather than at the first
         // word means her name works from the moment she appears
         if (wakeWord) scope.launch(Dispatchers.IO) { ears.warmUp() }
     }
 
     val listeningAvailable: Boolean get() = ears.available
+
+    // ---------------------------------------------------------------- the desktop around her
+
+    /**
+     * Something happened on the desktop.
+     *
+     * Called from the event reader's thread, so anything that touches her goes through her own
+     * scope rather than being done here.
+     */
+    private fun onDesktop(event: Desktop) {
+        // Her own windows are hers: the avatar and her chat box opening and closing say
+        // nothing about your desktop, and reacting to them means reacting to herself
+        val mine = when (event) {
+            is Desktop.WindowOpened -> event.windowClass.contains(OWN_CLASS, ignoreCase = true)
+            is Desktop.FocusChanged -> event.windowClass.contains(OWN_CLASS, ignoreCase = true)
+            else -> false
+        }
+        if (mine) return
+
+        // Whatever it was, what she knew about the window edges is now out of date
+        environment.windows.invalidate()
+        note("escritorio: $event")
+
+        when (event) {
+            // A window landing on top of her is the one thing on a desktop that genuinely
+            // happens *to* her, and she used to stand there as if nothing had
+            is Desktop.WindowOpened -> scope.launch { getOutOfTheWay(startled = true) }
+
+            is Desktop.FocusChanged -> scope.launch { getOutOfTheWay(startled = false) }
+
+            is Desktop.Fullscreen -> scope.launch { minding(event.on) }
+
+            else -> Unit
+        }
+    }
+
+    /**
+     * Steps out from in front of the window you are working in.
+     *
+     * Only when she is actually over it, and never while she is being held or is on stage:
+     * a character that walks off mid-song because you clicked something is worse than one
+     * standing in the way.
+     */
+    private suspend fun getOutOfTheWay(startled: Boolean) {
+        if (engine.avatar.held || onStage != null || engine.isAirborne) return
+
+        val area = withContext(Dispatchers.IO) { environment.windows.focusedArea() } ?: return
+        val here = engine.avatar.position
+        if (!area.holds(here.x, here.y)) return
+
+        // A window that fills the screen leaves nowhere to step to, and walking into the
+        // corner to hide from it is worse than staying put. Fullscreen is handled its own way.
+        val screen = environment.screen
+        if (area.right - area.left > screen.width * MOST_OF_THE_SCREEN) return
+
+        note("le han puesto una ventana encima: $area, ella en ${here.x.toInt()},${here.y.toInt()}")
+        if (startled) {
+            engine.startle()
+            delay(STARTLE_MS)
+        }
+        engine.walk(area.escapeFrom(here.x))
+    }
+
+    /**
+     * Fullscreen means someone is watching something, not working.
+     *
+     * She goes quiet and stops wandering, and is put back exactly as she was afterwards —
+     * including staying quiet if that is how she was found.
+     */
+    private fun minding(fullscreen: Boolean) {
+        if (fullscreen) {
+            if (beforeFullscreen != null) return
+            beforeFullscreen = engine.isSettled to engine.isQuiet
+            engine.settle(true)
+            engine.hush()
+            status = "Algo a pantalla completa: quieta y callada"
+            note("pantalla completa: se queda quieta y callada")
+        } else {
+            val (wasSettled, wasQuiet) = beforeFullscreen ?: return
+            beforeFullscreen = null
+            engine.settle(wasSettled)
+            if (!wasQuiet) engine.unhush()
+            status = "Lista"
+            note("se acabó la pantalla completa: como estaba")
+        }
+    }
 
     /**
      * What to do when the microphone hears her name.
@@ -209,20 +305,24 @@ class Session(private val scope: CoroutineScope) {
         banner = "♪ ${next.title}"
         status = "Cantando ${next.title}"
 
-        val started = stage.play(next.file) {
-            // Playback thread: hand the next song back to the UI side
-            scope.launch {
-                if (onStage != null) {
-                    delay(BETWEEN_SONGS_MS)
-                    playNext()
+        // Starting playback goes through Java Sound, which blocks its caller while it
+        // enumerates devices — never from the thread that draws her
+        scope.launch {
+            val started = withContext(Dispatchers.IO) {
+                stage.play(next.file) {
+                    // Playback thread: hand the next song back to the UI side
+                    scope.launch {
+                        if (onStage != null) {
+                            delay(BETWEEN_SONGS_MS)
+                            playNext()
+                        }
+                    }
                 }
             }
-        }
-
-        if (!started) {
-            status = "No hay salida de audio para reproducir ${next.title}"
-            endConcert()
-            return
+            if (!started) {
+                status = "No hay salida de audio para reproducir ${next.title}"
+                endConcert()
+            }
         }
 
         // Start moving straight away, then tighten to the real tempo once it is known
@@ -277,7 +377,9 @@ class Session(private val scope: CoroutineScope) {
                     banner = reply.text
                     lastSaid = reply.text
                     engine.sing(reply.text.length * SECONDS_PER_CHARACTER)
-                    if (!environment.otherAudioPlaying) voice.say(reply.text)
+                    if (!environment.otherAudioPlaying) {
+                        withContext(Dispatchers.IO) { voice.say(reply.text) }
+                    }
                     status = "Improvisando (no hay canciones en ${stage.songs})"
                 }
 
@@ -558,6 +660,14 @@ class Session(private val scope: CoroutineScope) {
     /** Arms up: her hello, and her goodbye. There is no wave in the artwork. */
     fun wave() = engine.cheer()
 
+    /**
+     * Anything worth reading afterwards.
+     *
+     * Goes to stdout, which the launcher keeps in a file. A reaction nobody can observe is a
+     * reaction nobody can debug — which is exactly how the microphone hid three bugs.
+     */
+    private fun note(message: String) = println("[miku] $message")
+
     /** Says a line without asking her brain for one. */
     fun say(line: String) = engine.say(line)
 
@@ -634,11 +744,18 @@ class Session(private val scope: CoroutineScope) {
                     // Her voice comes out of the speakers the microphone is pointed at, and a
                     // wake word she can say herself is a wake word that wakes her up
                     ears.pause()
-                    voice.say(line)
-                    voice.lastError?.let { status = it }
+                    // Off this thread, always. Java Sound blocks the caller while it asks
+                    // the system what audio devices exist, and this is the clock that draws
+                    // her: a stall down in ALSA froze the whole avatar, window and all, with
+                    // a stack ending in nGetNumDevices. Nothing that touches audio belongs
+                    // on the thread that has to run twenty-five times a second.
+                    scope.launch(Dispatchers.IO) {
+                        voice.say(line)
+                        voice.lastError?.let { status = it }
+                    }
                 }
             } else if (line == null) {
-                voice.stop()
+                scope.launch(Dispatchers.IO) { voice.stop() }
                 ears.resume()
             }
         }
@@ -668,6 +785,7 @@ class Session(private val scope: CoroutineScope) {
 
     /** Lets go of the microphone helper and anything else still running. */
     fun shutdown() {
+        desktopEvents.stop()
         saveMemory()
         stage.stop()
         voice.stop()
@@ -676,6 +794,15 @@ class Session(private val scope: CoroutineScope) {
 
     private companion object {
 
+
+        /** Her own window class, as the compositor reports it. */
+        const val OWN_CLASS = "yelbi-miku"
+
+        /** Wider than this and there is nowhere left to step aside to. */
+        const val MOST_OF_THE_SCREEN = 0.85f
+
+        /** Long enough for the jump to be seen before she walks off. */
+        const val STARTLE_MS = 700L
 
         /** Long enough to give up waiting for her to land, if something has gone odd. */
         const val LANDING_WAIT_MS = 8_000

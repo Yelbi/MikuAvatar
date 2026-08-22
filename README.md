@@ -231,6 +231,28 @@ Settings live in `%APPDATA%\Miku\config.properties`, and her memory, songs and v
 **Not verified.** It compiles and the platform-specific paths are right, but I have no Windows
 machine to run it on — treat the first launch there as a test, not a delivery.
 
+## Reacting to your desktop
+
+She listens to Hyprland's event stream rather than asking it what the windows are doing. That
+matters twice over. It used to poll `hyprctl clients` every 700 ms for ever — a subprocess
+roughly one and a half times a second to answer a question whose answer usually had not
+changed — and polling could only ever tell her where things *are*, never that something just
+happened.
+
+* **A window opens on top of her** and she jumps, then steps out from under it. This is the one
+  thing on a desktop that happens *to* her, and she used to stand there as if it had not.
+* **You focus a window she is standing in front of** and she walks clear of it, out by the
+  nearer edge. Not when it fills the screen: there would be nowhere to go.
+* **Something goes fullscreen** and she sits down and keeps quiet until it is over, then goes
+  back to exactly how she was — including staying quiet if that is how you left her.
+* **Her own windows do not count.** The avatar and the chat box opening and closing say nothing
+  about your desktop, and reacting to them means reacting to herself.
+
+What she reacted to goes to the log with everything else, so a reaction that fires when it
+should not can actually be looked at.
+
+Anything that is not Hyprland simply gets no events, and the rest still works.
+
 ## Getting her out of the way
 
 Two switches in her menu, for when she is charming but you are working:

@@ -65,7 +65,13 @@ class DesktopEnvironment(
     override val smallTalk: List<String>
         get() = SMALL_TALK + awareness.remarks()
 
-    private val windows = WindowLedges()
+    /**
+     * Longer than it looks safe, on purpose. It used to expire on a 700 ms timer because
+     * nothing would ever tell it otherwise — a subprocess one and a half times a second,
+     * for ever. The compositor's event stream now invalidates it the moment anything moves,
+     * so the timer is only there for a compositor that does not talk to us.
+     */
+    val windows = WindowLedges(cacheMillis = 5_000)
 
     override val ledges: List<com.yelbi.miku.core.Ledge> get() = windows.ledges
 

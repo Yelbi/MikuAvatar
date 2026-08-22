@@ -6,6 +6,24 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.concurrent.TimeUnit
 
+/** A rectangle on screen. */
+data class Area(val left: Int, val top: Int, val right: Int, val bottom: Int) {
+    fun holds(x: Float, y: Float): Boolean =
+        x >= left && x <= right && y >= top && y <= bottom
+
+    /** How far to step, and which way, to be clear of this. Zero when already clear. */
+    fun escapeFrom(x: Float): Float = when {
+        x < left || x > right -> 0f
+        x - left < right - x -> left - x - MARGIN
+        else -> right - x + MARGIN
+    }
+
+    private companion object {
+        /** Clear of the edge rather than exactly on it. */
+        const val MARGIN = 24f
+    }
+}
+
 @Serializable
 private data class HyprWindow(
     val at: List<Int> = emptyList(),
@@ -34,6 +52,35 @@ private data class HyprMonitor(val activeWorkspace: HyprWorkspace = HyprWorkspac
  * times a second would be indefensible.
  */
 class WindowLedges(private val cacheMillis: Long = 700) {
+
+    /**
+     * Throws away what is known about the windows.
+     *
+     * Called when the compositor says something moved, which is the whole reason the cache
+     * can be long now: it used to expire on a timer because nothing else would ever tell it.
+     */
+    fun invalidate() {
+        lastLook = 0
+    }
+
+    /** Where the focused window is, or null when nothing is focused or it cannot be asked. */
+    fun focusedArea(): Area? {
+        val binary = hyprctl ?: return null
+        return runCatching {
+            val process = ProcessBuilder(binary, "activewindow", "-j")
+                .redirectError(ProcessBuilder.Redirect.DISCARD)
+                .start()
+            val output = process.inputStream.bufferedReader().readText()
+            process.waitFor(3, TimeUnit.SECONDS)
+
+            val window = json.decodeFromString(HyprWindow.serializer(), output)
+            if (window.at.size != 2 || window.size.size != 2) return null
+            // Her own window is not somewhere to get out of
+            if (window.windowClass.contains("miku", ignoreCase = true)) return null
+            Area(window.at[0], window.at[1], window.at[0] + window.size[0],
+                 window.at[1] + window.size[1])
+        }.getOrNull()
+    }
 
     private val hyprctl: String? = which("hyprctl")
     private val json = Json { ignoreUnknownKeys = true }

@@ -1,5 +1,6 @@
 package com.yelbi.miku.core
 
+import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.random.Random
 
@@ -236,6 +237,20 @@ class AvatarEngine(
     /** Send her to the pointer, as the "follow cursor" command does on desktop. */
     fun followPointer() {
         if (!avatar.held) avatar.switchTo(ChasePointer())
+    }
+
+    /**
+     * Sends her walking [distance] pixels, negative for left.
+     *
+     * Used to get her out from in front of whatever you are working in. She walks rather than
+     * teleports: a character that jumps to a new position reads as a rendering glitch.
+     */
+    fun walk(distance: Float) {
+        if (avatar.held || distance == 0f) return
+        avatar.facing = if (distance < 0) Facing.LEFT else Facing.RIGHT
+        val ticks = (abs(distance) / (Physics.WALK_SPEED * environment.spriteScale))
+            .toInt().coerceIn(6, 400)
+        avatar.switchTo(Walking(Physics.WALK_SPEED, ticks))
     }
 
     /** Jumps out of her skin. */
