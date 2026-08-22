@@ -91,7 +91,62 @@ enum class Sprite(val file: String) {
     SING_2("sing_2.png"),
     SING_3("sing_3.png"),
     SING_4("sing_4.png"),
-    SING_5("sing_5.png");
+    SING_5("sing_5.png"),
+
+    // Standing still with her hair moving. The old standing pose was a single frame held
+    // indefinitely, which reads as a paused video the moment you look at it.
+    SWAY_LEFT_0("sway_left_0.png"),
+    SWAY_LEFT_1("sway_left_1.png"),
+    SWAY_LEFT_2("sway_left_2.png"),
+    SWAY_LEFT_3("sway_left_3.png"),
+
+    SWAY_RIGHT_0("sway_right_0.png"),
+    SWAY_RIGHT_1("sway_right_1.png"),
+    SWAY_RIGHT_2("sway_right_2.png"),
+    SWAY_RIGHT_3("sway_right_3.png"),
+
+    // Facing you, doing nothing in particular
+    IDLE_FRONT_0("idle_front_0.png"),
+    IDLE_FRONT_1("idle_front_1.png"),
+    IDLE_FRONT_2("idle_front_2.png"),
+    IDLE_FRONT_3("idle_front_3.png"),
+
+    // Caught out: sweat drops flying
+    FLUSTER_FRONT_0("fluster_front_0.png"),
+    FLUSTER_FRONT_1("fluster_front_1.png"),
+    FLUSTER_FRONT_2("fluster_front_2.png"),
+
+    // Hands up, thoroughly put out
+    WORRY_FRONT_0("worry_front_0.png"),
+    WORRY_FRONT_1("worry_front_1.png"),
+    WORRY_FRONT_2("worry_front_2.png"),
+
+    // Jumping out of her skin, motion lines and all
+    STARTLE_SIDE_0("startle_side_0.png"),
+    STARTLE_SIDE_1("startle_side_1.png"),
+    STARTLE_SIDE_2("startle_side_2.png"),
+
+    // Sulking: turned away, looking at the floor
+    DOWNCAST_SIDE_0("downcast_side_0.png"),
+    DOWNCAST_SIDE_1("downcast_side_1.png"),
+    DOWNCAST_SIDE_2("downcast_side_2.png"),
+    DOWNCAST_SIDE_3("downcast_side_3.png"),
+
+    // Standing side on with nothing to do
+    IDLE_SIDE_0("idle_side_0.png"),
+    IDLE_SIDE_1("idle_side_1.png"),
+    IDLE_SIDE_2("idle_side_2.png"),
+    IDLE_SIDE_3("idle_side_3.png"),
+
+    // Carrying something, sitting down with it and walking with it
+    HOLD_SIT_0("hold_sit_0.png"),
+    HOLD_SIT_1("hold_sit_1.png"),
+    HOLD_SIT_2("hold_sit_2.png"),
+
+    CARRY_SIDE_0("carry_side_0.png"),
+    CARRY_SIDE_1("carry_side_1.png"),
+    CARRY_SIDE_2("carry_side_2.png"),
+    CARRY_SIDE_3("carry_side_3.png");
 
     companion object {
         const val CELL_WIDTH = 32

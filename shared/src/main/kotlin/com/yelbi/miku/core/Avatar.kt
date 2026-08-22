@@ -44,6 +44,15 @@ interface Environment {
      */
     val ledges: List<Ledge>
         get() = emptyList()
+
+    /**
+     * Whether it is late enough that she should be winding down.
+     *
+     * Given a default because it is a nicety rather than something a platform must answer:
+     * a host that does not care simply never gets a sleepy avatar.
+     */
+    val isLateNight: Boolean
+        get() = false
 }
 
 /**
@@ -229,6 +238,26 @@ class AvatarEngine(
         if (!avatar.held) avatar.switchTo(ChasePointer())
     }
 
+    /** Jumps out of her skin. */
+    fun startle() {
+        if (!avatar.held) avatar.switchTo(Startled.random(random))
+    }
+
+    /** Caught out, sweat drops and all. */
+    fun fluster() {
+        if (!avatar.held) avatar.switchTo(Flustered.random(random))
+    }
+
+    /** Turns away and looks at the floor. */
+    fun sulk() {
+        if (!avatar.held) avatar.switchTo(Sulking.random(random))
+    }
+
+    /** Curls up and dozes off. */
+    fun doze() {
+        if (!avatar.held) avatar.switchTo(Dozing.random(random))
+    }
+
     /** A little celebration on the spot, for when she is asked to dance. */
     fun cheer(seconds: Double = 3.0) {
         if (avatar.held) return
@@ -273,6 +302,10 @@ class AvatarEngine(
         performing = false
         if (avatar.behavior is Singing) avatar.switchTo(Standing.random(random))
     }
+
+    /** Whether she is still on her way down. Nothing she is told to do will survive it. */
+    val isAirborne: Boolean
+        get() = avatar.behavior is Falling || avatar.behavior is Landing
 
     /** Whether she is mid-song. */
     val isSinging: Boolean get() = avatar.behavior is Singing

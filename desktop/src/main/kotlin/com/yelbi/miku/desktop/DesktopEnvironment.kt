@@ -69,6 +69,15 @@ class DesktopEnvironment(
 
     override val ledges: List<com.yelbi.miku.core.Ledge> get() = windows.ledges
 
+    /**
+     * Past one in the morning and before six.
+     *
+     * She is company, not an alarm: at that hour a character pacing across the screen is a
+     * distraction, so she mostly dozes instead.
+     */
+    override val isLateNight: Boolean
+        get() = java.time.LocalTime.now().hour in 1..5
+
     private val audio = AudioActivity()
 
     override val otherAudioPlaying: Boolean

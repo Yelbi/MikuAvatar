@@ -17,12 +17,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
-import com.yelbi.miku.brain.MIKU_GREETING
 import com.yelbi.miku.core.Physics
 import com.yelbi.miku.core.Point
 import com.yelbi.miku.core.Sprite
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import java.awt.CheckboxMenuItem
 import java.awt.Menu
 import java.awt.MenuItem
@@ -101,7 +101,18 @@ private fun avatar() = application {
                         "roam" -> session.settle(false)
                         "hush" -> session.hush(null)
                         "speak" -> session.unhush()
-                        "quit" -> exitProcess(0)
+                        // She waves before she goes. The waiting and the shutting down
+                        // happen on a thread of their own: this handler runs on the event
+                        // thread, and anything slow here stops her animating — which is how
+                        // a polite goodbye turned into a frozen avatar that would not close.
+                        "quit" -> {
+                            session.wave()
+                            Thread {
+                                runCatching { Thread.sleep(GOODBYE_WAVE_MS) }
+                                runCatching { session.shutdown() }
+                                exitProcess(0)
+                            }.start()
+                        }
                     }
                 }
             }.start()
@@ -125,9 +136,11 @@ private fun avatar() = application {
             while (coroutineContext.isActive) {
                 val moved = session.tick()
 
-                // Say hello once she has dropped in and found her feet
+                // Say hello once she has dropped in and found her feet, and wave while she
+                // does it: arriving and leaving without either is the most obviously
+                // unmannered thing an avatar can do
                 ticks++
-                if (ticks == TICKS_BEFORE_GREETING) session.say(MIKU_GREETING)
+                if (ticks == TICKS_BEFORE_GREETING) session.arrive()
 
                 // Shape the window to whatever she is doing, so clicks land on her and pass
                 // through everywhere else. Only when the drawing changes: reshaping a window
@@ -305,6 +318,9 @@ private class Throw {
 }
 
 /** Long enough for her to fall in and land before she greets you. */
+/** Long enough for the goodbye wave to be seen before the window goes. */
+private const val GOODBYE_WAVE_MS = 1600L
+
 /** Prefix of the control-socket command that says something to her. */
 private const val TELL_PREFIX = "di "
 

@@ -12,6 +12,7 @@ import com.yelbi.miku.brain.MikuBrain
 import com.yelbi.miku.brain.NoteRequest
 import com.yelbi.miku.brain.Banter
 import com.yelbi.miku.brain.Intent
+import com.yelbi.miku.brain.MIKU_GREETING
 import com.yelbi.miku.brain.Reply
 import com.yelbi.miku.brain.Song
 import com.yelbi.miku.brain.Songbook
@@ -320,6 +321,8 @@ class Session(private val scope: CoroutineScope) {
             },
         )
         engine.hush(seconds)
+        // Told to be quiet, she is put out about it for a moment before obeying
+        if (announce) scope.launch { delay(FLUSTER_DELAY_MS); engine.fluster() }
         status = if (seconds == null) "Callada hasta nuevo aviso" else "Callada un rato"
     }
 
@@ -531,6 +534,30 @@ class Session(private val scope: CoroutineScope) {
         }
     }
 
+    /**
+     * Her entrance: a wave, then hello.
+     *
+     * In that order, and with a gap. Both at once would have the greeting replace the wave
+     * before anyone saw it — speaking is a behaviour like any other and takes her over.
+     */
+    fun arrive() {
+        scope.launch {
+            // She drops in from above, and falling owns her until she lands: a wave started
+            // mid-air is replaced by the landing on the very next tick and nobody sees it
+            var waited = 0
+            while (engine.isAirborne && waited < LANDING_WAIT_MS) {
+                delay(SPEECH_POLL_MS)
+                waited += SPEECH_POLL_MS.toInt()
+            }
+            engine.cheer()
+            delay(WAVE_MS)
+            engine.say(MIKU_GREETING)
+        }
+    }
+
+    /** Arms up: her hello, and her goodbye. There is no wave in the artwork. */
+    fun wave() = engine.cheer()
+
     /** Says a line without asking her brain for one. */
     fun say(line: String) = engine.say(line)
 
@@ -648,6 +675,17 @@ class Session(private val scope: CoroutineScope) {
     }
 
     private companion object {
+
+
+        /** Long enough to give up waiting for her to land, if something has gone odd. */
+        const val LANDING_WAIT_MS = 8_000
+
+        /** Long enough for a wave to read as a wave. */
+        const val WAVE_MS = 1600L
+
+        /** A beat before she lets it show that she was told to be quiet. */
+        const val FLUSTER_DELAY_MS = 900L
+
         /** What she says when she hears her name and nothing else yet. */
         val ANSWERING = listOf(
             "¿Sí?",

@@ -37,10 +37,18 @@ private val walkCycle = Animation(
     right = frames(Sprite.WALK_RIGHT_0, Sprite.WALK_RIGHT_1, Sprite.WALK_RIGHT_2, Sprite.WALK_RIGHT_3, hold = 5),
 )
 
-/** Standing still has artwork of its own; a walk frame held still reads as a stutter. */
+/**
+ * Standing still.
+ *
+ * Not one frame: a single pose held indefinitely reads as a paused video the moment anyone
+ * looks at it. Her hair keeps moving, which is the whole difference between waiting and being
+ * switched off.
+ */
 private val idlePose = Animation(
-    left = listOf(Frame(Sprite.STAND_LEFT)),
-    right = listOf(Frame(Sprite.STAND_RIGHT)),
+    left = frames(Sprite.SWAY_LEFT_0, Sprite.SWAY_LEFT_1, Sprite.SWAY_LEFT_2,
+                  Sprite.SWAY_LEFT_3, hold = 11),
+    right = frames(Sprite.SWAY_RIGHT_0, Sprite.SWAY_RIGHT_1, Sprite.SWAY_RIGHT_2,
+                   Sprite.SWAY_RIGHT_3, hold = 11),
 )
 
 /** The running cycle plays faster as well as looking different. */
@@ -122,10 +130,28 @@ class Landing : Behavior() {
 class Standing(private val duration: Int) : Behavior() {
     override val animation = idlePose
 
-    override fun step(avatar: Avatar, environment: Environment, random: Random): Behavior? =
-        if (age >= duration) pickIdle(random, environment, avatar) else null
+    override fun step(avatar: Avatar, environment: Environment, random: Random): Behavior? {
+        // Turn towards the cursor. She has exactly two facings and one of them is nearly
+        // always the wrong one; costing nothing to fix, and a character who looks at what you
+        // are doing reads as awake in a way no amount of walking about does.
+        environment.pointer?.let { pointer ->
+            val gap = pointer.x - avatar.position.x
+            if (abs(gap) > TURN_DEADZONE) {
+                avatar.facing = if (gap < 0) Facing.LEFT else Facing.RIGHT
+            }
+        }
+        return if (age >= duration) pickIdle(random, environment, avatar) else null
+    }
 
     companion object {
+        /**
+         * How far the cursor has to be before she turns.
+         *
+         * Without it she flickers between facings whenever the pointer sits near her middle,
+         * which is worse than facing the wrong way.
+         */
+        private const val TURN_DEADZONE = 12f
+
         fun random(random: Random) = Standing(random.nextInt(25, 100))
     }
 }
@@ -182,6 +208,68 @@ class Cheering(private val duration: Int) : Behavior() {
 // ---------------------------------------------------------------------------
 
 /** Walking or running along the floor, turning around at the screen edges. */
+/** Jumping out of her skin: something happened where she was standing. */
+class Startled(private val duration: Int) : Behavior() {
+    override val animation = Animation(
+        frames(Sprite.STARTLE_SIDE_0, Sprite.STARTLE_SIDE_1, Sprite.STARTLE_SIDE_2, hold = 4),
+    )
+
+    override fun step(avatar: Avatar, environment: Environment, random: Random): Behavior? =
+        if (age >= duration) pickIdle(random, environment, avatar) else null
+
+    companion object {
+        fun random(random: Random) = Startled(random.nextInt(30, 55))
+    }
+}
+
+/** Caught out, sweat drops and all. */
+class Flustered(private val duration: Int) : Behavior() {
+    override val animation = Animation(
+        frames(Sprite.FLUSTER_FRONT_0, Sprite.FLUSTER_FRONT_1, Sprite.FLUSTER_FRONT_2, hold = 5),
+    )
+
+    override fun step(avatar: Avatar, environment: Environment, random: Random): Behavior? =
+        if (age >= duration) pickIdle(random, environment, avatar) else null
+
+    companion object {
+        fun random(random: Random) = Flustered(random.nextInt(40, 70))
+    }
+}
+
+/** Turned away, looking at the floor. For when she has been ignored a while. */
+class Sulking(private val duration: Int) : Behavior() {
+    override val animation = Animation(
+        frames(Sprite.DOWNCAST_SIDE_0, Sprite.DOWNCAST_SIDE_1, Sprite.DOWNCAST_SIDE_2,
+               Sprite.DOWNCAST_SIDE_3, hold = 14),
+    )
+
+    override fun step(avatar: Avatar, environment: Environment, random: Random): Behavior? =
+        if (age >= duration) pickIdle(random, environment, avatar) else null
+
+    companion object {
+        fun random(random: Random) = Sulking(random.nextInt(90, 160))
+    }
+}
+
+/**
+ * Asleep, or near enough.
+ *
+ * Deliberately long and deliberately slow: the point of her sleeping is that the screen stops
+ * moving, so anything short enough to keep flicking back to walking would defeat it.
+ */
+class Dozing(private val duration: Int) : Behavior() {
+    override val animation = Animation(
+        frames(Sprite.SIT_0, Sprite.SIT_1, Sprite.SIT_2, Sprite.SIT_3, hold = 38),
+    )
+
+    override fun step(avatar: Avatar, environment: Environment, random: Random): Behavior? =
+        if (age >= duration) pickIdle(random, environment, avatar) else null
+
+    companion object {
+        fun random(random: Random) = Dozing(random.nextInt(600, 1400))
+    }
+}
+
 class Walking(
     private val speed: Float,
     private val duration: Int,
@@ -358,13 +446,26 @@ internal fun pickIdle(random: Random, environment: Environment, avatar: Avatar):
     // whole point of asking her not to walk across what you are reading
     if (avatar.stayPut) return Sitting.random(random)
 
+    // In the small hours she mostly dozes. Not a mood: a screen that stops moving at two in
+    // the morning is the difference between company and a distraction.
+    if (environment.isLateNight) {
+        val sleepy = mutableListOf<Pair<Int, (Random) -> Behavior>>(
+            58 to { r -> Dozing.random(r) },
+            14 to { r -> Sitting.random(r) },
+            10 to { r -> Standing.random(r) },
+            8 to { r -> Walking.randomWalk(r) },
+        )
+        return weighted(sleepy, random)
+    }
+
     val choices = mutableListOf<Pair<Int, (Random) -> Behavior>>(
-        32 to { r -> Walking.randomWalk(r) },
-        14 to { r -> Walking.randomRun(r) },
-        18 to { r -> Standing.random(r) },
-        24 to { r -> Sitting.random(r) },
-        10 to { r -> Cheering.random(r) },
-        12 to { r -> Eating.random(r) },
+        30 to { r -> Walking.randomWalk(r) },
+        13 to { r -> Walking.randomRun(r) },
+        17 to { r -> Standing.random(r) },
+        22 to { r -> Sitting.random(r) },
+        9 to { r -> Cheering.random(r) },
+        11 to { r -> Eating.random(r) },
+        6 to { r -> Sulking.random(r) },
     )
 
     // Only offer small talk when there is something to say, nothing else is playing, and she
@@ -374,6 +475,11 @@ internal fun pickIdle(random: Random, environment: Environment, avatar: Avatar):
         choices += 8 to { r: Random -> Speaking(lines[r.nextInt(lines.size)]) }
     }
 
+    return weighted(choices, random)
+}
+
+/** Picks one of [choices] by weight. */
+private fun weighted(choices: List<Pair<Int, (Random) -> Behavior>>, random: Random): Behavior {
     val total = choices.sumOf { it.first }
     var roll = random.nextInt(total)
     for ((weight, make) in choices) {

@@ -224,7 +224,9 @@ class AvatarEngineTest {
     fun `every sprite the engine can ask for has a distinct file`() {
         val files = Sprite.entries.map { it.file }
         assertEquals(files.size, files.toSet().size, "two sprites share a file name")
-        assertEquals(56, files.size)
+        // A tripwire for frames going missing, not a target. Run scripts/slice.py --check
+        // after changing it: that is what verifies the files are actually there.
+        assertEquals(92, files.size)
     }
 }
 
