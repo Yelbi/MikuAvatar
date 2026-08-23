@@ -23,6 +23,8 @@ private data class ActiveWindow(
  * says which page, and she has no business reading that over anyone's shoulder.
  */
 class Awareness(
+    /** What she has noticed about the shape of your week. Null when nothing is being kept. */
+    private val rhythms: Rhythms? = null,
     private val startedAt: Long = System.currentTimeMillis(),
     /** Injected so the hour can be tested without waiting for it. */
     private val clock: () -> LocalTime = { LocalTime.now() },
@@ -40,6 +42,14 @@ class Awareness(
         addAll(forTheHour())
         forTheApp()?.let { addAll(it) }
         forHowLongYouHaveBeenAtIt()?.let { add(it) }
+        // What she has worked out herself goes in twice: it is the only line in here that is
+        // about this person rather than about people in general, and it should come up more
+        rhythms?.remark(activeApp())?.let { add(it); add(it) }
+    }
+
+    /** Notes what has focus now, for the tally. Called on a timer. */
+    fun watch() {
+        activeApp()?.let { rhythms?.saw(it) }
     }
 
     internal fun forTheHour(): List<String> = when (clock().hour) {

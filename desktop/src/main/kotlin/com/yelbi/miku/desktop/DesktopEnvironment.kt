@@ -16,6 +16,8 @@ import java.awt.Toolkit
 class DesktopEnvironment(
     /** Where she is, so the right monitor can be picked. Null before she exists. */
     private val locate: () -> Point? = { null },
+    /** What she has learned about the shape of your week, when anything is being kept. */
+    rhythms: Rhythms? = null,
 ) : Environment {
 
     /**
@@ -54,7 +56,7 @@ class DesktopEnvironment(
     /** The art is 32x36 pixel art, so it is blown up by a whole number to stay crisp. */
     override val spriteScale: Float = 4f
 
-    private val awareness = Awareness()
+    private val awareness = Awareness(rhythms)
 
     /**
      * Her usual lines plus whatever fits right now.
@@ -64,6 +66,9 @@ class DesktopEnvironment(
      */
     override val smallTalk: List<String>
         get() = SMALL_TALK + awareness.remarks()
+
+    /** Notes what has focus, for her tally of how your week goes. */
+    fun watch() = awareness.watch()
 
     /**
      * Longer than it looks safe, on purpose. It used to expire on a 700 ms timer because

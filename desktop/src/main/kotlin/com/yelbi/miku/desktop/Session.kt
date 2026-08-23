@@ -49,6 +49,12 @@ class Session(private val scope: CoroutineScope) {
 
     /** What she has promised to remind you about. */
     private val diary = Diary(File(Platform.memoryFile.parentFile, "agenda.json"))
+
+    /** The shape of your week, as she has come to know it. */
+    private val rhythms = Rhythms(File(Platform.memoryFile.parentFile, "rhythms.json"))
+
+    /** How much of your week she has watched, for showing back. */
+    val watchedSlots: Int get() = rhythms.watched
     private val memory = keepsake.load()
 
     /**
@@ -59,7 +65,7 @@ class Session(private val scope: CoroutineScope) {
      */
     private var here: Point? = null
 
-    val environment = DesktopEnvironment { here }
+    val environment = DesktopEnvironment({ here }, rhythms)
     val sprites: SpriteCache = SpriteCache.load(environment.spriteScale)
 
     val engine: AvatarEngine = run {
@@ -157,6 +163,7 @@ class Session(private val scope: CoroutineScope) {
         voice.prewarm(Banter.everything + ANSWERING + HUSHED + CONCERT_CLOSERS + MIKU_GREETING)
         watchTheDiary()
         beCurious()
+        watchTheWeek()
     }
 
     init {
@@ -470,7 +477,7 @@ class Session(private val scope: CoroutineScope) {
             is Intent.Keep -> {
                 // Something she noticed about you, not an order. Nothing to say about it:
                 // announcing every fact she files would be unbearable.
-                brain?.remember(intent.note)
+                brain?.remember(intent.note, intent.lasting)
                 saveMemory()
                 status = "Se queda con: ${intent.note}"
                 return
@@ -810,6 +817,21 @@ class Session(private val scope: CoroutineScope) {
         status = line
     }
 
+    /**
+     * Notes what you are working in, every few minutes.
+     *
+     * On a timer rather than on every focus change: what matters is where you spend an
+     * afternoon, and counting every alt-tab would make a busy hour look like a habit.
+     */
+    private fun watchTheWeek() {
+        scope.launch {
+            while (true) {
+                delay(WATCH_EVERY_MS)
+                if (!environment.isLateNight) runCatching { environment.watch() }
+            }
+        }
+    }
+
     /** What she has picked up about you, for showing back. */
     fun whatSheKnows(): List<String> = brain?.notesKept.orEmpty()
 
@@ -1078,6 +1100,7 @@ class Session(private val scope: CoroutineScope) {
 
     /** Lets go of the microphone helper and anything else still running. */
     fun shutdown() {
+        rhythms.save()
         desktopEvents.stop()
         saveMemory()
         stage.stop()
@@ -1102,6 +1125,9 @@ class Session(private val scope: CoroutineScope) {
 
         /** Long enough for a wave to read as a wave. */
         const val WAVE_MS = 1600L
+
+        /** How often to note what has focus. Long, because this is about afternoons. */
+        const val WATCH_EVERY_MS = 4 * 60 * 1000L
 
         /** A while after she appears, so the first thing she does is not an interrogation. */
         const val FIRST_QUESTION_MS = 12 * 60 * 1000L

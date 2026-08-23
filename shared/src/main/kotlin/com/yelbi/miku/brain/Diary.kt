@@ -213,6 +213,35 @@ class Diary(private val file: File) {
             .trim()
 
     companion object {
+        /**
+         * Weaves two agendas into one.
+         *
+         * A reminder is the same reminder on both devices, so they are matched by id and the
+         * one that has got further wins: told is told, and a reminder announced on the laptop
+         * must not be announced again by the phone an hour later.
+         *
+         * Anything only one side has, both sides get. That is the whole point — you asked her
+         * on the laptop and you want the phone in your pocket to be the one that tells you.
+         */
+        fun merge(one: Agenda, other: Agenda): Agenda {
+            val byId = LinkedHashMap<String, Reminder>()
+
+            (one.reminders + other.reminders).forEach { reminder ->
+                val existing = byId[reminder.id]
+                byId[reminder.id] = when {
+                    existing == null -> reminder
+                    // Whichever is further along the same reminder's life
+                    existing.announced || reminder.announced ->
+                        (if (existing.announced) existing else reminder)
+                            .copy(warned = existing.warned || reminder.warned)
+
+                    else -> existing.copy(warned = existing.warned || reminder.warned)
+                }
+            }
+
+            return Agenda(byId.values.sortedBy { it.at })
+        }
+
         const val CALENDAR_NAME = "miku.ics"
 
         /** How long a finished reminder stays around so "¿qué tenía ayer?" still works. */

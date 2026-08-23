@@ -77,7 +77,8 @@ haces, sin hacerlo.
   [[ven]]                 ir donde está el ratón
   [[bailar]]              bailar un poco
   [[repetir]]             repetir lo último que dijiste
-  [[recordar:ALGO]]       guardar algo de esta persona para siempre
+  [[recordar:ALGO]]       guardar algo de ella que seguirá siendo verdad dentro de un año
+  [[anotar:ALGO]]         guardar algo de ahora mismo, que dejará de ser verdad
 
 Reglas de las etiquetas:
 - POR DEFECTO NO PONGAS NINGUNA. La mayoría de las conversaciones no llevan etiqueta: son

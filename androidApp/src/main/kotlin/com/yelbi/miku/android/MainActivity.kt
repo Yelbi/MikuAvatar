@@ -304,7 +304,7 @@ class MainActivity : ComponentActivity() {
             // announcing every fact she keeps would be unbearable.
             is Order.Keep -> {
                 brain?.let {
-                    it.remember(order.note)
+                    it.remember(order.note, order.lasting)
                     keepsake.save(it.keepsake())
                 }
                 null

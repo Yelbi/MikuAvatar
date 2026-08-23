@@ -151,7 +151,10 @@ the good one.
 ### What she owes you
 
 Ask her to remind you about something and she keeps it: `~/.local/share/miku-avatar/agenda.json`
-for herself, and `miku.ics` beside it for everything else. Point a calendar at that file and her
+for herself, and `miku.ics` beside it for everything else. `./miku.sh --sync` now carries the
+agenda to the phone along with her memory, so what you asked for on the laptop reaches you in
+your pocket — matched by id, with whichever side has already said something winning, so neither
+device tells you twice. Point a calendar at that file and her
 reminders are in your calendar, day-before alarm included.
 
 She tells you twice — the day before at the same hour, and at the hour itself. One warning at
@@ -169,14 +172,34 @@ having it, so that arithmetic has tests rather than trust.
 
 ### What she knows about you
 
-She keeps what you tell her, and now also what you merely mention: nobody files "I hate
-mornings", they just say it. Her own `[[recordar:…]]` tag puts it in the same notes that
-`recuerda que…` always did, and the notes live in the system prompt so they survive the
-conversation being trimmed.
+She keeps what you tell her, and also what you merely mention: nobody files "I hate mornings",
+they just say it.
+
+What she keeps has two drawers, and the difference is what happens when there is no room. One
+is for what will still be true next year — a name, a taste, a job, who is who. The other is for
+now: this week's deadline, a cold. When the list is trimmed the second drawer empties and the
+first does not, so her name is never what gets dropped to make space for a deadline. Passing
+notes also expire on their own after three weeks, because that is roughly how long "this week"
+stays interesting.
+
+The notes live in the system prompt, so they survive the conversation being trimmed.
 
 Every half hour or so, when nothing else is happening, she asks you something about yourself.
 What she already knows goes into that prompt so she does not ask twice. **Qué sabe de mí…** in
 her menu shows the lot.
+
+### What she works out on her own
+
+She already knew the hour and which application had focus, and threw both away every ten
+seconds. She keeps a tally now — the day of the week, a three-hour block, the application class
+— which turns "¿otra vez picando código?", true of any hour of any day, into something said only
+when it is true of *this* hour of *this* day.
+
+It takes about two days of watching before she claims to know anything, and she only mentions
+the two cases worth mentioning: this is what you always do at this point of the week, or this
+is pointedly not. Nothing here is a window title, same as everywhere else: a tally of
+"code-oss on Tuesday evenings" says you have a routine, a tally of what you had open says
+rather more.
 
 ### Her voice
 

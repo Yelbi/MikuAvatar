@@ -91,7 +91,7 @@ class MikuBrain(
     }
 
     /** Things she has been told to remember, carried into every system prompt. */
-    private val notes = memory.notes.toMutableList()
+    private val notes = memory.everythingKnown().toMutableList()
 
     /** When each turn in [history] was said, in step with it. */
     private val spokenAt = memory.conversation.map { it.at }.toMutableList()
@@ -286,11 +286,23 @@ class MikuBrain(
      * The notes go in the system prompt rather than the conversation so they survive the
      * history being trimmed: "me llamo Yelbi" should not fall off after a dozen exchanges.
      */
-    private fun systemPrompt(): String = if (notes.isEmpty()) {
-        config.personality
-    } else {
-        config.personality + "\n\nLO QUE SABES DE ESTA PERSONA\n" +
-            notes.joinToString("\n") { "- $it" }
+    private fun systemPrompt(): String {
+        if (notes.isEmpty()) return config.personality
+
+        val lasting = notes.filter { it.lasting }
+        val passing = notes.filterNot { it.lasting }
+
+        return buildString {
+            append(config.personality)
+            if (lasting.isNotEmpty()) {
+                append("\n\nLO QUE SABES DE ESTA PERSONA\n")
+                append(lasting.joinToString("\n") { "- ${it.text}" })
+            }
+            if (passing.isNotEmpty()) {
+                append("\n\nEN LO QUE ANDA ESTOS DÍAS\n")
+                append(passing.joinToString("\n") { "- ${it.text}" })
+            }
+        }
     }
 
     /**
@@ -320,12 +332,47 @@ class MikuBrain(
         }
     }
 
-    /** Keeps [note] for good. */
-    fun remember(note: String) {
+    /**
+     * Keeps something she learned.
+     *
+     * [lasting] decides what happens when there is no room: what someone is called is kept
+     * until they say otherwise, and what they are busy with this week is not.
+     */
+    fun remember(note: String, lasting: Boolean = true) {
         val trimmed = note.trim()
-        if (trimmed.isEmpty() || notes.any { it.equals(trimmed, ignoreCase = true) }) return
-        notes += trimmed
-        while (notes.size > Keepsake.MAX_NOTES) notes.removeAt(0)
+        if (trimmed.isEmpty()) return
+        if (notes.any { it.text.equals(trimmed, ignoreCase = true) }) return
+
+        notes += Note(trimmed, lasting, System.currentTimeMillis())
+        prune()
+    }
+
+    /**
+     * Makes room, taking it from the right end.
+     *
+     * Passing notes go first and by age; lasting ones only when there are far too many of
+     * them, and even then oldest-first. The point of the split is that her name is never the
+     * thing that gets dropped to make room for a deadline.
+     */
+    private fun prune() {
+        val now = System.currentTimeMillis()
+        notes.removeAll { !it.lasting && it.at > 0 && now - it.at > SEASON_MILLIS }
+
+        val passing = notes.count { !it.lasting }
+        if (passing > Keepsake.MAX_PASSING) {
+            notes.filter { !it.lasting }
+                .sortedBy { it.at }
+                .take(passing - Keepsake.MAX_PASSING)
+                .forEach { notes.remove(it) }
+        }
+
+        val lasting = notes.count { it.lasting }
+        if (lasting > Keepsake.MAX_LASTING) {
+            notes.filter { it.lasting }
+                .sortedBy { it.at }
+                .take(lasting - Keepsake.MAX_LASTING)
+                .forEach { notes.remove(it) }
+        }
     }
 
     /** Everything worth writing to disk. */
@@ -335,13 +382,16 @@ class MikuBrain(
             // restored from disk keep the time they already had.
             Turn(message.role, message.content, spokenAt.getOrElse(index) { 0L })
         },
-        notes = notes.toList(),
+        memories = notes.toList(),
         x = x,
         y = y,
     )
 
     /** What she has been told to remember, for showing back to the user. */
-    val notesKept: List<String> get() = notes.toList()
+    val notesKept: List<String> get() = notes.map { it.text }
+
+    /** What she knows, split the way she thinks about it. */
+    val whatSheKnows: List<Note> get() = notes.toList()
 
     /** Forgets the conversation so far. Her personality and her notes are unaffected. */
     fun forget() = history.clear()
@@ -385,6 +435,14 @@ class MikuBrain(
     }
 
     private companion object {
+        /**
+         * How long something counts as current.
+         *
+         * Three weeks: long enough to still know what someone is working on after a holiday,
+         * short enough that last month's deadline stops being mentioned.
+         */
+        const val SEASON_MILLIS = 21L * 24 * 60 * 60 * 1000
+
         /** Enough for a long article without blowing up the request. */
         const val MAX_DOCUMENT_CHARACTERS = 12_000
 

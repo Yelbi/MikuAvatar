@@ -17,7 +17,7 @@ class KeepsakeTest {
         Keepsake(file).save(
             Remembered(
                 conversation = listOf(Turn("user", "hola"), Turn("assistant", "¡hola!")),
-                notes = listOf("se llama Yelbi"),
+                memories = listOf(Note("se llama Yelbi")),
                 x = 400f,
                 y = 900f,
             ),
@@ -25,7 +25,7 @@ class KeepsakeTest {
 
         val again = Keepsake(file).load()
         assertEquals(2, again.conversation.size)
-        assertEquals(listOf("se llama Yelbi"), again.notes)
+        assertEquals(listOf("se llama Yelbi"), again.everythingKnown().map { it.text })
         assertEquals(400f, again.x)
         file.delete()
     }
@@ -66,11 +66,39 @@ class KeepsakeTest {
     @Test
     fun `notes do not pile up forever`() {
         val brain = MikuBrain(BrainConfig(apiKey = "x"))
-        repeat(Keepsake.MAX_NOTES + 15) { brain.remember("dato número $it") }
+        repeat(Keepsake.MAX_LASTING + 15) { brain.remember("dato número $it") }
 
-        assertEquals(Keepsake.MAX_NOTES, brain.notesKept.size)
+        assertEquals(Keepsake.MAX_LASTING, brain.notesKept.size)
         // The oldest fall off, the newest stay
-        assertTrue(brain.notesKept.last().endsWith("${Keepsake.MAX_NOTES + 14}"))
+        assertTrue(brain.notesKept.last().endsWith("${Keepsake.MAX_LASTING + 14}"))
+    }
+
+    /**
+     * The whole point of the split: what she is called must not be pushed out by what someone
+     * happens to be busy with. Both kinds are bounded, but separately.
+     */
+    @Test
+    fun `what passes never crowds out what lasts`() {
+        val brain = MikuBrain(BrainConfig(apiKey = "x"))
+        brain.remember("se llama Yelbi", lasting = true)
+        repeat(Keepsake.MAX_PASSING + 30) { brain.remember("esta semana con la cosa $it", lasting = false) }
+
+        assertTrue(brain.notesKept.contains("se llama Yelbi"), "el nombre sigue ahí")
+        assertEquals(
+            Keepsake.MAX_PASSING,
+            brain.whatSheKnows.count { !it.lasting },
+            "y lo pasajero está acotado por su cuenta",
+        )
+    }
+
+    @Test
+    fun `an older file without kinds still loads, as things that last`() {
+        // Un fichero de antes de que las notas tuvieran tipo: solo la lista plana
+        val old = Remembered(notes = listOf("se llama Yelbi", "odia madrugar"))
+        val known = old.everythingKnown()
+
+        assertEquals(2, known.size)
+        assertTrue(known.all { it.lasting }, "sin kind, se asume que dura")
     }
 }
 
@@ -83,14 +111,14 @@ class MergingMemoriesTest {
                 Turn("user", "hola desde el portátil", at = 100),
                 Turn("assistant", "¡hola!", at = 110),
             ),
-            notes = listOf("me llamo Yelbi"),
+            memories = listOf(Note("me llamo Yelbi")),
         )
         val phone = Remembered(
             conversation = listOf(
                 Turn("user", "hola desde el móvil", at = 200),
                 Turn("assistant", "¡otra vez hola!", at = 210),
             ),
-            notes = listOf("odio el café"),
+            memories = listOf(Note("odio el café")),
         )
 
         val both = Keepsake.merge(laptop, phone)
@@ -99,21 +127,24 @@ class MergingMemoriesTest {
             listOf("hola desde el portátil", "¡hola!", "hola desde el móvil", "¡otra vez hola!"),
             both.conversation.map { it.content },
         )
-        assertEquals(listOf("me llamo Yelbi", "odio el café"), both.notes)
+        assertEquals(
+            listOf("me llamo Yelbi", "odio el café"),
+            both.everythingKnown().map { it.text },
+        )
     }
 
     @Test
     fun `syncing twice does not duplicate anything`() {
         val one = Remembered(
             conversation = listOf(Turn("user", "hola", at = 100)),
-            notes = listOf("me llamo Yelbi"),
+            memories = listOf(Note("me llamo Yelbi")),
         )
 
         val once = Keepsake.merge(one, one)
         val twice = Keepsake.merge(once, once)
 
         assertEquals(1, twice.conversation.size)
-        assertEquals(1, twice.notes.size)
+        assertEquals(1, twice.everythingKnown().size)
     }
 
     @Test
@@ -129,12 +160,12 @@ class MergingMemoriesTest {
     fun `a merged memory stays bounded`() {
         val many = Remembered(
             conversation = (1..100).map { Turn("user", "línea $it", at = it.toLong()) },
-            notes = (1..100).map { "nota $it" },
+            memories = (1..100).map { Note("nota $it", lasting = true, at = it.toLong()) },
         )
 
         val merged = Keepsake.merge(many, many, keepTurns = 24)
         assertEquals(24, merged.conversation.size)
-        assertTrue(merged.notes.size <= Keepsake.MAX_NOTES)
+        assertTrue(merged.memories.size <= Keepsake.MAX_LASTING + Keepsake.MAX_PASSING)
         // The tail is kept, so the most recent survives
         assertEquals("línea 100", merged.conversation.last().content)
     }

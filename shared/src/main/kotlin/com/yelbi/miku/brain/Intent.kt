@@ -55,7 +55,7 @@ sealed interface Intent {
      * nothing anyone actually says about themselves is phrased as an instruction — people
      * mention that they hate mornings, they do not file it.
      */
-    data class Keep(val note: String) : Intent
+    data class Keep(val note: String, val lasting: Boolean = true) : Intent
 
     companion object {
 
@@ -235,7 +235,8 @@ sealed interface Intent {
                 "ven" -> ComeHere
                 "bailar" -> Dance
                 "repetir" -> Repeat
-                "recordar" -> value?.let { Keep(it) }
+                "recordar" -> value?.let { Keep(it, lasting = true) }
+                "anotar" -> value?.let { Keep(it, lasting = false) }
                 else -> null
             }
         }

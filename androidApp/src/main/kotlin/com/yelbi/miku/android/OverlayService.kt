@@ -44,6 +44,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import com.yelbi.miku.brain.Diary
+import com.yelbi.miku.brain.Repeats
 import kotlinx.coroutines.launch
 import android.widget.Toast
 
@@ -203,6 +205,7 @@ class OverlayService : Service() {
 
         startVoice()
         startTicking()
+        watchTheDiary()
     }
 
     /** Brings up Android's own text-to-speech. If it fails, she still speaks in the bubble. */
@@ -263,6 +266,54 @@ class OverlayService : Service() {
         params.y = (anchorY - spriteHeight - bubbleHeight - 8f).toInt()
             .coerceAtLeast(environment.screen.top)
         windowManager.updateViewLayout(view, params)
+    }
+
+    /** What she owes you, shared with the laptop by `./miku.sh --sync`. */
+    private val diary by lazy { Diary(java.io.File(filesDir, "agenda.json")) }
+
+    /**
+     * Says a reminder when it is due, and the day before.
+     *
+     * The same two moments as on the laptop, and deliberately the same file: a reminder asked
+     * for on the laptop should reach you on the phone, because the phone is the one in your
+     * pocket. The merge marks what has already been said, so neither device announces the same
+     * thing twice.
+     */
+    private fun watchTheDiary() = scope.launch {
+        while (true) {
+            delay(DIARY_CHECK_MS)
+            runCatching {
+                val now = java.time.LocalDateTime.now()
+                diary.tidy(now)
+
+                diary.pending().forEach { reminder ->
+                    val moment = reminder.moment ?: return@forEach
+
+                    if (!reminder.announced && !moment.isAfter(now)) {
+                        engine.unhush()
+                        engine.say("Es la hora: ${reminder.what}.")
+                        if (reminder.repeats == Repeats.NEVER) {
+                            diary.replace(reminder.copy(announced = true))
+                        } else {
+                            val next = if (reminder.repeats == Repeats.DAILY) {
+                                moment.plusDays(1)
+                            } else {
+                                moment.plusWeeks(1)
+                            }
+                            diary.replace(reminder.copy(at = next.toString(), warned = false))
+                        }
+                        return@forEach
+                    }
+
+                    val warning = reminder.warningMoment ?: return@forEach
+                    if (!reminder.warned && !warning.isAfter(now) && moment.isAfter(now)) {
+                        engine.unhush()
+                        engine.say("Recuerda que mañana ${reminder.spokenTime()} tienes ${reminder.what}.")
+                        diary.replace(reminder.copy(warned = true))
+                    }
+                }
+            }
+        }
     }
 
     private fun startTicking() = scope.launch {
@@ -646,6 +697,9 @@ class OverlayService : Service() {
 
         /** How often to check back while the screen is off. */
         private const val SLEEPING_POLL_MS = 1_000L
+
+        /** How often to look at the agenda. The same cadence as on the laptop. */
+        private const val DIARY_CHECK_MS = 30_000L
 
         /** Clearance between her feet and the navigation bar, in dp. */
         private const val LIFT_ABOVE_NAVIGATION_DP = 28

@@ -276,6 +276,19 @@ PY
             < "$WORK/merged.json" || echo "  (no pude escribir en el móvil)" >&2
         echo "  igualada en los dos"
 
+        echo "Recordatorios…"
+        MY_AGENDA="$HOME/.local/share/miku-avatar/agenda.json"
+        adb_run -s "$DEV" shell run-as com.yelbi.miku cat files/agenda.json > "$WORK/phone-agenda.json" 2>/dev/null || true
+        [ -s "$WORK/phone-agenda.json" ] || echo '{"reminders":[]}' > "$WORK/phone-agenda.json"
+        [ -f "$MY_AGENDA" ] || { mkdir -p "$(dirname "$MY_AGENDA")"; echo '{"reminders":[]}' > "$MY_AGENDA"; }
+
+        "$RUNTIME" -cp "$APP_DIR/Miku/lib/app/*" com.yelbi.miku.desktop.SyncKt --agenda \
+            "$MY_AGENDA" "$WORK/phone-agenda.json" "$WORK/agenda.json" || exit 1
+        cp "$WORK/agenda.json" "$MY_AGENDA"
+        adb_run -s "$DEV" shell "run-as com.yelbi.miku sh -c 'cat > files/agenda.json'" \
+            < "$WORK/agenda.json" || echo "  (no pude escribir la agenda en el móvil)" >&2
+        echo "  la misma en los dos"
+
         echo "Canciones…"
         SONGS="$HOME/.local/share/miku-songs"
         adb_run -s "$DEV" shell mkdir -p "$PHONE/songs" >/dev/null 2>&1 || true

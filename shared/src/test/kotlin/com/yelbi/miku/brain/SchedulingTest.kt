@@ -193,3 +193,50 @@ class DiaryTest {
         assertTrue(ics.contains("""médico\; con coma\, y punto y coma"""), "los escapes")
     }
 }
+
+/**
+ * Two devices, one set of promises. The thing that must not happen is being told twice, so what
+ * has already been said wins over what has not.
+ */
+class MergingAgendasTest {
+
+    private fun at(day: Int, hour: Int) = LocalDateTime.of(2026, 9, day, hour, 0).toString()
+
+    @Test
+    fun `what each device has, both end up with`() {
+        val laptop = Agenda(listOf(Reminder(id = "a", what = "médico", at = at(1, 16))))
+        val phone = Agenda(listOf(Reminder(id = "b", what = "banco", at = at(2, 9))))
+
+        val both = Diary.merge(laptop, phone)
+        assertEquals(listOf("médico", "banco"), both.reminders.map { it.what })
+    }
+
+    @Test
+    fun `a reminder already given is not given again by the other one`() {
+        val id = "a"
+        val laptop = Agenda(listOf(Reminder(id = id, what = "médico", at = at(1, 16), announced = true)))
+        val phone = Agenda(listOf(Reminder(id = id, what = "médico", at = at(1, 16))))
+
+        val both = Diary.merge(laptop, phone)
+        assertEquals(1, both.reminders.size)
+        assertTrue(both.reminders.single().announced, "ya se dijo en el portátil")
+    }
+
+    @Test
+    fun `the day-before warning also only happens once`() {
+        val id = "a"
+        val laptop = Agenda(listOf(Reminder(id = id, what = "médico", at = at(1, 16))))
+        val phone = Agenda(listOf(Reminder(id = id, what = "médico", at = at(1, 16), warned = true)))
+
+        assertTrue(Diary.merge(laptop, phone).reminders.single().warned)
+    }
+
+    @Test
+    fun `merging twice changes nothing the second time`() {
+        val laptop = Agenda(listOf(Reminder(id = "a", what = "médico", at = at(1, 16))))
+        val phone = Agenda(listOf(Reminder(id = "b", what = "banco", at = at(2, 9))))
+
+        val once = Diary.merge(laptop, phone)
+        assertEquals(once, Diary.merge(once, once))
+    }
+}
