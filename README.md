@@ -153,6 +153,17 @@ the good one.
 She speaks through piper, pitched up: piper's Spanish voices are all adults, and no amount of
 speed makes an adult sound like Miku.
 
+The settings that sound most like her, measured against a prototype that had already found
+them:
+
+```properties
+voice.model=~/.local/share/miku-voices/es_MX-claude-high.onnx
+voice.pitch=1.2
+voice.speed=1.03
+```
+
+That lands on a fundamental of about 300 Hz, where the previous voice sat at 220.
+
 The pitch costs nothing. A WAV states its own sample rate, so playing it back faster raises the
 pitch, and piper is asked for a correspondingly longer take so the line still lasts as long as
 it should. That used to be an ffmpeg process and a second temporary file per sentence, to do

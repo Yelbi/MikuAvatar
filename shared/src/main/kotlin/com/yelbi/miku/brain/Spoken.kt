@@ -8,10 +8,14 @@ package com.yelbi.miku.brain
  * markdown she is asked not to use but occasionally produces anyway.
  */
 fun spokenForm(text: String): String {
-    val stripped = buildString(text.length) {
+    // A fenced block read out loud is a minute of punctuation. She is told not to write
+    // markdown, but "told not to" and "will not" are different things.
+    val prose = text.replace(CODE_FENCE, " un trozo de código ")
+
+    val stripped = buildString(prose.length) {
         var index = 0
-        while (index < text.length) {
-            val codePoint = text.codePointAt(index)
+        while (index < prose.length) {
+            val codePoint = prose.codePointAt(index)
             val width = Character.charCount(codePoint)
             if (!isDecoration(codePoint)) {
                 appendCodePoint(codePoint)
@@ -26,7 +30,16 @@ fun spokenForm(text: String): String {
         .trim()
         // Left with nothing but decoration, say the decoration rather than an empty string
         .ifBlank { text.trim() }
+        // Nothing she says belongs in a bubble at this length anyway, and piper charges by
+        // the character
+        .take(MAX_SPOKEN)
 }
+
+/** A fenced code block, however badly closed. */
+private val CODE_FENCE = Regex("""```[\s\S]*?(```|$)""")
+
+/** As much as is worth saying out loud in one go. */
+private const val MAX_SPOKEN = 600
 
 /** Pictographs, symbols, flags and the joiners and modifiers that glue them together. */
 private fun isDecoration(codePoint: Int): Boolean = when (codePoint) {
