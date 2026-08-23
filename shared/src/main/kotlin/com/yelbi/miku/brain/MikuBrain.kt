@@ -145,7 +145,7 @@ class MikuBrain(
         )
 
         return try {
-            val response = post(json.encodeToString(WireRequest.serializer(), body))
+            val response = postWithRetry(json.encodeToString(WireRequest.serializer(), body))
             if (response.status !in 200..299) {
                 return Reply.Failed(describe(response.status, response.body))
             }
@@ -166,6 +166,28 @@ class MikuBrain(
     }
 
     private class Response(val status: Int, val body: String)
+
+    /**
+     * One POST, and a second go if the first did not get an answer at all.
+     *
+     * Only for the failures that are worth retrying: a connection that dropped or an edge that
+     * answered 502. A refused key or a bad request will be refused again, and asking twice for
+     * the same "no" only doubles the wait before she can say so.
+     */
+    private fun postWithRetry(payload: String): Response {
+        val first = runCatching { post(payload) }
+        val worthAnotherGo = first.exceptionOrNull() != null ||
+            first.getOrNull()?.status in RETRY_ON
+
+        if (!worthAnotherGo) return first.getOrThrow()
+
+        Thread.sleep(RETRY_PAUSE_MS)
+        return runCatching { post(payload) }.getOrElse { second ->
+            // Both failed: the first reason is the one worth reporting, since the second is
+            // usually the same thing said again
+            throw first.exceptionOrNull() ?: second
+        }
+    }
 
     /**
      * One POST, using [HttpURLConnection].
@@ -333,6 +355,21 @@ class MikuBrain(
     }
 
     /**
+     * Replaces the last thing she was recorded as saying.
+     *
+     * Her replies carry tags the app reads and the listener never hears. What was filed was the
+     * raw text, tags and all, which then went back to the model on every subsequent turn — both
+     * a waste of the context and a lesson that brackets are part of speaking.
+     */
+    suspend fun reword(raw: String, spoken: String) {
+        if (raw == spoken || spoken.isBlank()) return
+        turnLock.withLock {
+            val last = history.indexOfLast { it.role == "assistant" && it.content == raw }
+            if (last >= 0) history[last] = history[last].copy(content = spoken)
+        }
+    }
+
+    /**
      * Keeps something she learned.
      *
      * [lasting] decides what happens when there is no room: what someone is called is kept
@@ -387,6 +424,16 @@ class MikuBrain(
         y = y,
     )
 
+    /** Forgets one thing, matched loosely so it can be asked for in the user's own words. */
+    fun forgetNote(note: String): Boolean {
+        val wanted = note.trim().lowercase()
+        val found = notes.firstOrNull {
+            it.text.lowercase() == wanted || it.text.lowercase().contains(wanted)
+        } ?: return false
+        notes.remove(found)
+        return true
+    }
+
     /** What she has been told to remember, for showing back to the user. */
     val notesKept: List<String> get() = notes.map { it.text }
 
@@ -435,6 +482,12 @@ class MikuBrain(
     }
 
     private companion object {
+        /** Statuses that mean "not now" rather than "no". */
+        val RETRY_ON = setOf(408, 429, 500, 502, 503, 504)
+
+        /** Long enough for a blip to pass, short enough not to be felt. */
+        const val RETRY_PAUSE_MS = 700L
+
         /**
          * How long something counts as current.
          *

@@ -224,7 +224,13 @@ class Voice(private val settings: VoiceSettings = VoiceSettings.load()) {
                 if (cached(line) != null) return@forEach
                 runCatching {
                     val wav = File.createTempFile("miku-warm", ".wav")
-                    if (synthesise(line, wav)) keep(line, shiftPitch(wav)) else wav.delete()
+                    try {
+                        if (synthesise(line, wav)) keep(line, shiftPitch(wav))
+                    } finally {
+                        // keep() copies rather than moves, so without this every cold start
+                        // left one temporary file per line behind — some fifty of them
+                        wav.delete()
+                    }
                 }
             }
         }.apply { isDaemon = true; name = "miku-voice-warm"; priority = Thread.MIN_PRIORITY }

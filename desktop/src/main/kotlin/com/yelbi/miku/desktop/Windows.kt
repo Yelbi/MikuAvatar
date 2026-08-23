@@ -33,6 +33,8 @@ private data class HyprWindow(
     val workspace: HyprWorkspace = HyprWorkspace(),
     val monitor: Int = 0,
     @kotlinx.serialization.SerialName("class") val windowClass: String = "",
+    /** 0 when it is a normal window; anything above that is some kind of fullscreen. */
+    val fullscreen: Int = 0,
 )
 
 @Serializable
@@ -92,6 +94,27 @@ class WindowLedges(cacheMillis: Long = 700) {
     private val json = Json { ignoreUnknownKeys = true }
 
     val ledges: List<Ledge> get() = looked.current
+
+    /**
+     * Whether anything on the visible workspaces is fullscreen.
+     *
+     * Asked directly because the compositor announces going fullscreen but not always coming
+     * out of it: close the window instead of leaving fullscreen and no event is sent at all.
+     */
+    fun somethingFullscreen(): Boolean {
+        val binary = hyprctl ?: return false
+        return runCatching {
+            val visible = activeWorkspaces(binary)
+            val process = ProcessBuilder(binary, "clients", "-j")
+                .redirectError(ProcessBuilder.Redirect.DISCARD)
+                .start()
+            val output = process.inputStream.bufferedReader().readText()
+            process.waitFor(3, TimeUnit.SECONDS)
+
+            json.decodeFromString<List<HyprWindow>>(output)
+                .any { it.mapped && !it.hidden && it.workspace.id in visible && it.fullscreen > 0 }
+        }.getOrDefault(false)
+    }
 
     private fun look(): List<Ledge> {
         val binary = hyprctl ?: return emptyList()

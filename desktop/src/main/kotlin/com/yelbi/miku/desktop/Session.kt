@@ -50,6 +50,9 @@ class Session(private val scope: CoroutineScope) {
     /** What she has promised to remind you about. */
     private val diary = Diary(File(Platform.memoryFile.parentFile, "agenda.json"))
 
+    /** The last few things she decided, so "¿por qué hace eso?" has an answer. */
+    private val journal = Journal()
+
     /** The shape of your week, as she has come to know it. */
     private val rhythms = Rhythms(File(Platform.memoryFile.parentFile, "rhythms.json"))
 
@@ -198,13 +201,31 @@ class Session(private val scope: CoroutineScope) {
         when (event) {
             // A window landing on top of her is the one thing on a desktop that genuinely
             // happens *to* her, and she used to stand there as if nothing had
-            is Desktop.WindowOpened -> scope.launch { getOutOfTheWay(startled = true) }
+            is Desktop.WindowOpened -> stepAside(startled = true)
 
-            is Desktop.FocusChanged -> scope.launch { getOutOfTheWay(startled = false) }
+            is Desktop.FocusChanged -> stepAside(startled = false)
 
             is Desktop.Fullscreen -> scope.launch { minding(event.on) }
 
             else -> Unit
+        }
+    }
+
+    /** The move-out-of-the-way job, so a burst of alt-tabbing does not start twenty of them. */
+    private var steppingAside: kotlinx.coroutines.Job? = null
+
+    /**
+     * Asks her to step aside, cancelling any earlier ask.
+     *
+     * Focus changes arrive in bursts. Without this, each one launched its own coroutine and its
+     * own `hyprctl`, and several of them could be deciding where to put her at the same time —
+     * which reads exactly like her changing her mind twice a second.
+     */
+    private fun stepAside(startled: Boolean) {
+        steppingAside?.cancel()
+        steppingAside = scope.launch {
+            delay(SETTLE_BEFORE_MOVING_MS)
+            getOutOfTheWay(startled)
         }
     }
 
@@ -253,6 +274,7 @@ class Session(private val scope: CoroutineScope) {
             engine.hush()
             status = "Algo a pantalla completa: quieta y callada"
             note("pantalla completa: se queda quieta y callada")
+            watchForTheEnd()
         } else {
             val (wasSettled, wasQuiet) = beforeFullscreen ?: return
             beforeFullscreen = null
@@ -264,20 +286,44 @@ class Session(private val scope: CoroutineScope) {
     }
 
     /**
+     * Lets her go when the fullscreen window disappears without saying so.
+     *
+     * Closing a fullscreen window sends no "not fullscreen any more" event, so waiting for one
+     * left her sat down and silent with nothing to explain why and no way back. Asking the
+     * compositor directly costs one call every few seconds and only while it matters.
+     */
+    private fun watchForTheEnd() {
+        scope.launch {
+            while (beforeFullscreen != null) {
+                delay(FULLSCREEN_CHECK_MS)
+                val still = withContext(Dispatchers.IO) {
+                    runCatching { environment.windows.somethingFullscreen() }.getOrDefault(true)
+                }
+                if (!still && beforeFullscreen != null) {
+                    note("la ventana a pantalla completa se fue sin avisar")
+                    minding(false)
+                }
+            }
+        }
+    }
+
+    /**
      * What to do when the microphone hears her name.
      *
      * Called from the helper's reader thread, so everything it touches is handed to her own
      * scope rather than done here.
      */
     private fun called(call: Called) {
-        if (busy) return
         scope.launch {
+            // Checked inside the coroutine, not before launching it: two "hey Miku" in quick
+            // succession both passed the outside check and both went on to answer
+            if (busy) return@launch
             when (call) {
                 // Her name on its own: answer, then wait for the rest like anyone would
                 is Called.Name -> {
                     engine.say(banter.pick(ANSWERING))
                     status = "Te escucho…"
-                    while (engine.speech != null) delay(SPEECH_POLL_MS)
+                    untilSheStopsTalking()
                     delay(BREATH_MS)
                     listen(chained = true)
                 }
@@ -305,6 +351,9 @@ class Session(private val scope: CoroutineScope) {
 
     // ---------------------------------------------------------------- the concert
 
+    /** Whether the setlist starts again when it runs out, rather than the evening stopping. */
+    var encore: Boolean by mutableStateOf(true)
+
     /** The rest of tonight's setlist, and what is on stage right now. */
     private val setlist = mutableStateListOf<Song>()
     private var onStage: Song? by mutableStateOf(null)
@@ -322,6 +371,12 @@ class Session(private val scope: CoroutineScope) {
     }
 
     private fun playNext() {
+        // The end of the setlist is not the end of the music unless you say so: an evening
+        // that stops dead after the last track is an evening that needed a button pressed
+        if (setlist.isEmpty() && onStage != null && encore) {
+            setlist.addAll(songbook.songs().shuffled())
+        }
+
         val next = setlist.removeFirstOrNull()
         if (next == null) {
             endConcert(CONCERT_CLOSERS.random())
@@ -401,13 +456,23 @@ class Session(private val scope: CoroutineScope) {
             busy = false
             when (reply) {
                 is Reply.Said -> {
-                    banner = reply.text
-                    lastSaid = reply.text
-                    engine.sing(reply.text.length * SECONDS_PER_CHARACTER)
+                    val verse = reply.text
+                    banner = verse
+                    lastSaid = verse
+                    val seconds = verse.length * SECONDS_PER_CHARACTER
+                    engine.sing(seconds)
                     if (!environment.otherAudioPlaying) {
-                        withContext(Dispatchers.IO) { voice.say(reply.text) }
+                        withContext(Dispatchers.IO) { voice.say(verse) }
                     }
                     status = "Improvisando (no hay canciones en ${stage.songs})"
+
+                    // The verse has an end, so the performance needs one too. Without this the
+                    // banner stays in her bubble for the rest of the session and she can never
+                    // be seen to say anything again.
+                    scope.launch {
+                        delay((seconds * 1000).toLong().coerceAtLeast(1000L))
+                        if (onStage == null && banner == verse) endConcert()
+                    }
                 }
 
                 is Reply.Failed -> status = "No se le ocurrió nada: ${reply.reason}"
@@ -473,6 +538,7 @@ class Session(private val scope: CoroutineScope) {
      * orders she never sent to the model do not leave holes in the conversation.
      */
     fun run(intent: Intent, heard: String? = null, announce: Boolean = true) {
+        note("orden: ${intent::class.simpleName}" + (heard?.let { " · oído: \"$it\"" } ?: ""))
         val reply = when (intent) {
             is Intent.Keep -> {
                 // Something she noticed about you, not an order. Nothing to say about it:
@@ -570,7 +636,7 @@ class Session(private val scope: CoroutineScope) {
         // The line first, then the dance: cheering would cut her own bubble short
         if (announce) engine.say(banter.forIntent(Intent.Dance).orEmpty())
         scope.launch {
-            while (engine.speech != null) delay(SPEECH_POLL_MS)
+            untilSheStopsTalking()
             engine.cheer()
         }
         return null
@@ -729,6 +795,16 @@ class Session(private val scope: CoroutineScope) {
         diary.pending().forEach { reminder ->
             val moment = reminder.moment ?: return@forEach
 
+            // Announced a while back and still sitting there: she says it once more rather
+            // than assuming that saying it into an empty room counted
+            if (reminder.announced && reminder.repeats == Repeats.NEVER &&
+                !reminder.nagged && java.time.Duration.between(moment, now).toMinutes() >= NAG_AFTER_MINUTES
+            ) {
+                announce("¿Llegaste a ${reminder.what}? Te lo dije hace un rato.", reminder)
+                diary.replace(reminder.copy(nagged = true))
+                return@forEach
+            }
+
             if (!reminder.announced && !moment.isAfter(now)) {
                 announce("Es la hora: ${reminder.what}.", reminder)
                 if (reminder.repeats == Repeats.NEVER) {
@@ -753,6 +829,8 @@ class Session(private val scope: CoroutineScope) {
 
     /** Says a reminder out loud, and makes sure it is heard. */
     private fun announce(line: String, reminder: Reminder) {
+        note("recordatorio: ${reminder.what}")
+        alsoOutside(line)
         // A reminder outranks being told to keep quiet: she was asked to interrupt, once,
         // about this exact thing
         engine.unhush()
@@ -835,10 +913,28 @@ class Session(private val scope: CoroutineScope) {
     /** What she has picked up about you, for showing back. */
     fun whatSheKnows(): List<String> = brain?.notesKept.orEmpty()
 
+    /**
+     * Makes her forget one thing she believes about you.
+     *
+     * She files what she notices without being asked, so she will sometimes file something
+     * wrong, and until now the only way to correct her was editing JSON by hand.
+     */
+    fun forget(note: String): Boolean {
+        val gone = brain?.forgetNote(note) ?: false
+        if (gone) {
+            saveMemory()
+            status = "Se le olvida: $note"
+        }
+        return gone
+    }
+
     /** Sends a turn to her brain and lets her answer out loud. */
     fun talk(text: String, files: List<File> = emptyList()) = talk(text, files, spoken = false)
 
     private fun talk(text: String, files: List<File>, spoken: Boolean) {
+        // Someone said something to her. That is what "being ignored" is measured against.
+        environment.heardFromYou()
+
         // A reminder is a thing to do, not a thing to have an opinion about
         if (files.isEmpty() && brain != null && Scheduling.mightBeAsking(text)) {
             busy = true
@@ -890,19 +986,27 @@ class Session(private val scope: CoroutineScope) {
             when (reply) {
                 is Reply.Said -> {
                     val (words, asked) = Intent.readTags(reply.text)
+                    // What she actually said is what goes in her memory. Filing the raw reply
+                    // put her own machinery in the history and sent it back to the model on
+                    // every later turn.
                     if (words.isNotEmpty()) {
+                        thinking.reword(reply.text, words)
                         lastSaid = words
                         engine.say(words)
                     }
                     // One action per turn: a model that emitted three would have her sitting,
                     // singing and running to the cursor at once
-                    asked.firstOrNull()?.let { after(words, it) }
+                    asked.firstOrNull()?.let {
+                        note("pidió hacer algo: ${it::class.simpleName}")
+                        after(words, it)
+                    }
                     status = voice.lastError ?: "Lista"
                     if (spoken) listenAgain()
                 }
 
                 is Reply.Failed -> {
                     status = "No pudo responder: ${reply.reason}"
+                    note("el modelo falló: ${reply.reason}")
                     engine.worry()
                 }
             }
@@ -925,7 +1029,7 @@ class Session(private val scope: CoroutineScope) {
             return
         }
         scope.launch {
-            while (engine.speech != null) delay(SPEECH_POLL_MS)
+            untilSheStopsTalking()
             run(intent, announce = announce)
         }
     }
@@ -939,7 +1043,7 @@ class Session(private val scope: CoroutineScope) {
     private fun listenAgain() {
         if (!continuous || !ears.available) return
         scope.launch {
-            while (engine.speech != null) delay(SPEECH_POLL_MS)
+            untilSheStopsTalking()
             delay(BREATH_MS)
             if (continuous && !busy && onStage == null) listen(chained = true)
         }
@@ -966,22 +1070,60 @@ class Session(private val scope: CoroutineScope) {
         }
     }
 
-    /** Arms up: her hello, and her goodbye. There is no wave in the artwork. */
+    /**
+     * Arms up: her hello and her goodbye.
+     *
+     * Not a wave — there is none in the artwork. Row four of the sheet looks like one at a
+     * glance and is a second walk cycle, which is a mistake worth leaving written down since it
+     * has now been made twice.
+     */
     fun wave() = engine.cheer()
 
-    /**
-     * Anything worth reading afterwards.
-     *
-     * Goes to stdout, which the launcher keeps in a file. A reaction nobody can observe is a
-     * reaction nobody can debug — which is exactly how the microphone hid three bugs.
-     */
     /**
      * Anything worth reading in the log.
      *
      * Deliberately not every desktop event: focus changes alone filled the log with thousands
      * of lines an hour, which is the same as having no log at all.
      */
-    private fun note(message: String) = println("[miku] $message")
+    private fun note(message: String) {
+        journal.record(message)
+        println("[miku] $message")
+    }
+
+    /** The last few things she decided, for the "¿qué acaba de pasar?" menu. */
+    val whatJustHappened: String get() = journal.asText()
+
+    /**
+     * Waits until she has stopped talking, or gives up.
+     *
+     * There were four copies of this loop and none of them had a limit, so anything that left
+     * her stuck mid-sentence left a coroutine spinning at eight turns a second for the rest of
+     * the session.
+     */
+    private suspend fun untilSheStopsTalking(limit: Long = LONGEST_SENTENCE_MS) {
+        var waited = 0L
+        while (engine.speech != null && waited < limit) {
+            delay(SPEECH_POLL_MS)
+            waited += SPEECH_POLL_MS
+        }
+    }
+
+    /**
+     * Puts a reminder in front of you even if you are not looking at her.
+     *
+     * She can be behind a fullscreen window, on another workspace, or muted. A reminder that
+     * only exists as a speech bubble on a character you cannot see is not a reminder, so the
+     * desktop gets told as well.
+     */
+    private fun alsoOutside(line: String) {
+        val notify = Platform.which("notify-send") ?: return
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                ProcessBuilder(notify, "-a", "Miku", "-i", "appointment-soon", "Miku", line)
+                    .start().waitFor(5, java.util.concurrent.TimeUnit.SECONDS)
+            }
+        }
+    }
 
     /** Says a line without asking her brain for one. */
     fun say(line: String) = engine.say(line)
@@ -1135,6 +1277,18 @@ class Session(private val scope: CoroutineScope) {
         /** The floor between questions, and how much random space to add on top. */
         const val BETWEEN_QUESTIONS_MS = 25 * 60 * 1000L
         const val CURIOSITY_SPREAD_MS = 20 * 60 * 1000
+
+        /** How long after a reminder to ask whether it actually happened. */
+        const val NAG_AFTER_MINUTES = 20L
+
+        /** A beat before reacting to a focus change, so a burst counts as one. */
+        const val SETTLE_BEFORE_MOVING_MS = 450L
+
+        /** How often to check that the fullscreen window is still there. */
+        const val FULLSCREEN_CHECK_MS = 4_000L
+
+        /** Longer than anything she says, so a wait cannot become a spin. */
+        const val LONGEST_SENTENCE_MS = 25_000L
 
         /** How often to look at the agenda. Often enough to be on time, rarely enough to be free. */
         const val DIARY_CHECK_MS = 30_000L

@@ -532,6 +532,17 @@ class Speaking(val text: String) : Behavior() {
  * playing actually runs. [Singing] can also be cut short with `AvatarEngine.stopSinging`.
  */
 class Singing(private val duration: Int, hold: Int = DEFAULT_HOLD) : Behavior() {
+
+    /**
+     * Whether this song reached its own end rather than being interrupted.
+     *
+     * The engine puts her back to singing after anything that took her away mid-track — being
+     * picked up, being put on a window — and it cannot tell "the song was interrupted" from
+     * "the song finished" by looking at what she is doing now. So the song says which it was.
+     */
+    var ranOut: Boolean = false
+        private set
+
     override val animation = Animation(
         frames(
             Sprite.SING_0, Sprite.SING_1, Sprite.SING_2,
@@ -540,8 +551,11 @@ class Singing(private val duration: Int, hold: Int = DEFAULT_HOLD) : Behavior() 
         ),
     )
 
-    override fun step(avatar: Avatar, environment: Environment, random: Random): Behavior? =
-        if (age >= duration) pickIdle(random, environment, avatar) else null
+    override fun step(avatar: Avatar, environment: Environment, random: Random): Behavior? {
+        if (age < duration) return null
+        ranOut = true
+        return pickIdle(random, environment, avatar)
+    }
 
     companion object {
         /** Used when the tempo of the track is unknown. */
@@ -567,6 +581,9 @@ class Singing(private val duration: Int, hold: Int = DEFAULT_HOLD) : Behavior() 
  * Picks the next idle behaviour, weighted the way Shimeji's Frequency attribute works: a
  * higher weight is drawn more often, and the weights need not add up to anything in particular.
  */
+/** How long she has to go unspoken-to before it starts to show. Forty minutes. */
+private const val IGNORED_LONG_ENOUGH = 40L * 60
+
 internal fun pickIdle(random: Random, environment: Environment, avatar: Avatar): Behavior {
     // Told to stay put, she does exactly that: sitting wherever she was left, which is the
     // whole point of asking her not to walk across what you are reading
@@ -595,9 +612,14 @@ internal fun pickIdle(random: Random, environment: Environment, avatar: Avatar):
         22 to { r -> Sitting.random(r) },
         9 to { r -> Cheering.random(r) },
         10 to { r -> Eating.random(r) },
-        5 to { r -> Sulking.random(r) },
         8 to { r -> Carrying.random(r) },
     )
+
+    // Turned away and looking at the floor, but only after a long stretch of being ignored.
+    // As a plain one-in-twenty it read as moodiness; the point of it is that it is about you.
+    if (environment.ignoredFor > IGNORED_LONG_ENOUGH) {
+        choices += 14 to { r: Random -> Sulking.random(r) }
+    }
 
     // Only offer small talk when there is something to say, nothing else is playing, and she
     // has not been asked to keep quiet
@@ -606,7 +628,15 @@ internal fun pickIdle(random: Random, environment: Environment, avatar: Avatar):
         choices += 8 to { r: Random -> Speaking(lines[r.nextInt(lines.size)]) }
     }
 
-    return weighted(choices, random)
+    // Whatever she just did is half as likely again. Without this she sat down three times
+    // running often enough to look broken rather than idle.
+    val justDid = avatar.behavior::class
+    val varied = choices.map { (weight, make) ->
+        val sample = make(random)
+        if (sample::class == justDid) (weight / 3).coerceAtLeast(1) to make else weight to make
+    }
+
+    return weighted(varied, random)
 }
 
 /** Picks one of [choices] by weight. */

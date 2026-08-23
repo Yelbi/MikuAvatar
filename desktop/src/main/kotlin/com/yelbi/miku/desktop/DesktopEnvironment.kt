@@ -67,6 +67,18 @@ class DesktopEnvironment(
     override val smallTalk: List<String>
         get() = SMALL_TALK + awareness.remarks()
 
+    /** When someone last said something to her, in epoch millis. */
+    @Volatile
+    private var lastSpokenTo: Long = System.currentTimeMillis()
+
+    /** Called whenever a person says anything to her, however they said it. */
+    fun heardFromYou() {
+        lastSpokenTo = System.currentTimeMillis()
+    }
+
+    override val ignoredFor: Long
+        get() = (System.currentTimeMillis() - lastSpokenTo) / 1000
+
     /** Notes what has focus, for her tally of how your week goes. */
     fun watch() = awareness.watch()
 

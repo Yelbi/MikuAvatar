@@ -254,7 +254,13 @@ private class Controls(private val session: Session) {
         add(MenuItem("Escuchar por el micro").apply { addActionListener { session.listen() } })
         add(attentive)
         add(chatting)
-        add(MenuItem("Qué sabe de mí…").apply {
+        add(MenuItem("¿Qué acaba de pasar?").apply {
+            addActionListener {
+                session.report(session.whatJustHappened.lineSequence().take(6).joinToString(" · "))
+                session.chatOpen = true
+            }
+        })
+                add(MenuItem("Qué sabe de mí…").apply {
             addActionListener {
                 val known = session.whatSheKnows()
                 val pending = session.reminders()

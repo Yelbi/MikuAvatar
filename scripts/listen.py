@@ -365,9 +365,11 @@ def serve(args):
     state = {"paused": False, "wanted": False, "running": True}
 
     def drain_orders(block):
+        # Blocking for a good while when there is nothing to do, rather than waking twenty
+        # times a second to find the queue still empty
         try:
             while True:
-                order = orders.get(timeout=0.05) if block else orders.get_nowait()
+                order = orders.get(timeout=1.0) if block else orders.get_nowait()
                 if order == "quit":
                     state["running"] = False
                 elif order == "pause":

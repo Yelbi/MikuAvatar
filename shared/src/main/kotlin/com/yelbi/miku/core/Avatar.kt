@@ -47,6 +47,15 @@ interface Environment {
         get() = emptyList()
 
     /**
+     * How long since anyone last said anything to her, in seconds.
+     *
+     * She used to sulk at random, five times in a hundred, which reads as moodiness rather
+     * than as a reaction. Sulking is only worth anything if it is about being ignored.
+     */
+    val ignoredFor: Long
+        get() = 0
+
+    /**
      * Whether it is late enough that she should be winding down.
      *
      * Given a default because it is a nicety rather than something a platform must answer:
@@ -155,8 +164,13 @@ class AvatarEngine(
     fun tick() {
         if (avatar.quietTicks > 0) avatar.quietTicks--
 
-        val next = avatar.behavior.advance(avatar, environment, random)
+        val doing = avatar.behavior
+        val next = doing.advance(avatar, environment, random)
         if (next != null) {
+            // A song that reached its own end is over. Without this the resume below sees a
+            // performance still in progress and puts her straight back into it, for ever —
+            // which is exactly what happened to anyone whose songs folder was empty.
+            if (doing is Singing && doing.ranOut) performing = false
             avatar.switchTo(next)
         } else {
             avatar.setFrame(avatar.behavior.currentFrame(avatar.facing))

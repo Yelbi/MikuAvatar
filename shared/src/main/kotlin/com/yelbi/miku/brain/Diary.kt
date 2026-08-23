@@ -29,6 +29,8 @@ data class Reminder(
     val warned: Boolean = false,
     /** Whether the moment itself has been announced. */
     val announced: Boolean = false,
+    /** Whether she has followed it up to ask whether it actually happened. */
+    val nagged: Boolean = false,
 ) {
     val moment: LocalDateTime? get() = runCatching { LocalDateTime.parse(at) }.getOrNull()
 
