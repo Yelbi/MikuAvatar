@@ -48,6 +48,15 @@ sealed interface Intent {
     /** Say the last thing again — for when it was missed rather than not heard. */
     data object Repeat : Intent
 
+    /**
+     * Keep something about this person for good.
+     *
+     * Asked for by her rather than by you. "Recuerda que..." was always handled, but almost
+     * nothing anyone actually says about themselves is phrased as an instruction — people
+     * mention that they hate mornings, they do not file it.
+     */
+    data class Keep(val note: String) : Intent
+
     companion object {
 
         // ------------------------------------------------------------ the fast path
@@ -226,6 +235,7 @@ sealed interface Intent {
                 "ven" -> ComeHere
                 "bailar" -> Dance
                 "repetir" -> Repeat
+                "recordar" -> value?.let { Keep(it) }
                 else -> null
             }
         }

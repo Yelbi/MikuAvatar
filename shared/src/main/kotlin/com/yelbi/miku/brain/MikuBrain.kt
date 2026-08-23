@@ -48,7 +48,20 @@ private data class WireRequest(
     val model: String,
     val messages: List<WireMessage>,
     val stream: Boolean = false,
+    val options: WireOptions? = null,
 )
+
+@Serializable
+private data class WireOptions(val temperature: Double)
+
+/** The outermost {...} in a reply, fences and chatter included. */
+private val OBJECT = Regex("""\{.*}""", RegexOption.DOT_MATCHES_ALL)
+
+/** What came of asking for JSON: the object, or why there is not one. */
+sealed interface JsonAnswer {
+    data class Said(val json: String) : JsonAnswer
+    data class Failed(val reason: String) : JsonAnswer
+}
 
 @Serializable
 private data class WireResponse(
@@ -186,6 +199,53 @@ class MikuBrain(
             connection.disconnect()
         }
     }
+
+    /**
+     * Asks a question that must come back as JSON of a given shape.
+     *
+     * Nothing to do with the conversation: no personality, no history, no memory of it
+     * afterwards. This is the app using the model as a parser, and mixing that into the thread
+     * she is having with someone would poison both — she would start answering questions
+     * nobody asked and the parser would start being charming.
+     *
+     * Temperature zero because there is exactly one right answer and creativity is the enemy.
+     */
+    suspend fun askJson(instructions: String, question: String): JsonAnswer =
+        withContext(Dispatchers.IO) {
+            val body = WireRequest(
+                model = config.model,
+                messages = listOf(
+                    WireMessage("system", instructions),
+                    WireMessage("user", question),
+                ),
+                options = WireOptions(temperature = 0.0),
+            )
+
+            try {
+                val response = post(json.encodeToString(WireRequest.serializer(), body))
+                if (response.status !in 200..299) {
+                    return@withContext JsonAnswer.Failed(
+                        "el modelo respondió ${response.status}: ${response.body.take(120)}",
+                    )
+                }
+
+                val said = json.decodeFromString(WireResponse.serializer(), response.body)
+                    .message?.content.orEmpty()
+
+                // The shape is asked for in the prompt rather than declared as a schema,
+                // because the schema is quietly ignored: sending one to ollama.com came back
+                // with a fenced array of entirely different field names. So the object is
+                // fished out of whatever came back, fence and all.
+                val braces = OBJECT.find(said)
+                    ?: return@withContext JsonAnswer.Failed(
+                        "no vino ningún JSON: ${said.take(120)}",
+                    )
+
+                JsonAnswer.Said(braces.value)
+            } catch (e: Exception) {
+                JsonAnswer.Failed(e.message ?: "no se pudo preguntar")
+            }
+        }
 
     /**
      * Files what was said, in a form worth carrying forward.

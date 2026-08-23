@@ -254,6 +254,23 @@ private class Controls(private val session: Session) {
         add(MenuItem("Escuchar por el micro").apply { addActionListener { session.listen() } })
         add(attentive)
         add(chatting)
+        add(MenuItem("Qué sabe de mí…").apply {
+            addActionListener {
+                val known = session.whatSheKnows()
+                val pending = session.reminders()
+                session.report(when {
+                    known.isEmpty() && pending.isEmpty() -> "Todavía no sabe nada de ti"
+                    else -> buildString {
+                        if (known.isNotEmpty()) append("Sabe: ${known.joinToString("; ")}")
+                        if (pending.isNotEmpty()) {
+                            if (known.isNotEmpty()) append(" · ")
+                            append("Te debe: ${pending.joinToString("; ") { it.what }}")
+                        }
+                    }
+                })
+                session.chatOpen = true
+            }
+        })
         addSeparator()
 
         add(still)

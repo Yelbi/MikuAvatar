@@ -77,6 +77,7 @@ haces, sin hacerlo.
   [[ven]]                 ir donde está el ratón
   [[bailar]]              bailar un poco
   [[repetir]]             repetir lo último que dijiste
+  [[recordar:ALGO]]       guardar algo de esta persona para siempre
 
 Reglas de las etiquetas:
 - POR DEFECTO NO PONGAS NINGUNA. La mayoría de las conversaciones no llevan etiqueta: son

@@ -42,7 +42,10 @@ compose.desktop {
             // Compose does not itself reference. Her brain talks HTTPS, so the elliptic-curve
             // provider has to be asked for explicitly or the handshake fails — and only in the
             // packaged build, never under ./gradlew run.
-            modules("jdk.crypto.ec", "java.naming")
+            // jdk.localedata or the packaged runtime only knows English, and she writes
+            // "Mon 24 de Aug" where she means "lunes 24 de agosto". jlink drops it by default
+            // and nothing complains — the dates just come out in the wrong language.
+            modules("jdk.crypto.ec", "java.naming", "jdk.localedata")
 
             packageName = "Miku"
             packageVersion = "1.0.0"

@@ -299,6 +299,16 @@ class MainActivity : ComponentActivity() {
 
             is Order.Repeat -> lastLine.text?.toString()?.takeIf { it.isNotBlank() }
                 ?: "Creo que no había dicho nada todavía."
+
+            // Something she noticed about you rather than an order. Filed without comment:
+            // announcing every fact she keeps would be unbearable.
+            is Order.Keep -> {
+                brain?.let {
+                    it.remember(order.note)
+                    keepsake.save(it.keepsake())
+                }
+                null
+            }
         }
 
         said?.let {

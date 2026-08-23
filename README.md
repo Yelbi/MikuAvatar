@@ -148,6 +148,36 @@ Both are the same model on purpose. It halves what is held in memory, and a sent
 out to contain her name does not have to be read twice — the model that heard it already was
 the good one.
 
+### What she owes you
+
+Ask her to remind you about something and she keeps it: `~/.local/share/miku-avatar/agenda.json`
+for herself, and `miku.ics` beside it for everything else. Point a calendar at that file and her
+reminders are in your calendar, day-before alarm included.
+
+She tells you twice — the day before at the same hour, and at the hour itself. One warning at
+the moment something is due is not a reminder, it is a notification of a thing you have already
+failed to prepare for.
+
+The date comes from the model and the arithmetic is done here, which is the opposite of the
+obvious split and the reason it works. Language models are poor at working out what date next
+Saturday is and very good at spotting that someone said "Saturday", so the model is handed a
+table of the coming week and asked to look it up. Whatever it returns is then checked against
+the message: a named weekday anchors the date no matter what came back.
+
+Being reminded on the wrong day is the one failure that makes the whole thing worse than not
+having it, so that arithmetic has tests rather than trust.
+
+### What she knows about you
+
+She keeps what you tell her, and now also what you merely mention: nobody files "I hate
+mornings", they just say it. Her own `[[recordar:…]]` tag puts it in the same notes that
+`recuerda que…` always did, and the notes live in the system prompt so they survive the
+conversation being trimmed.
+
+Every half hour or so, when nothing else is happening, she asks you something about yourself.
+What she already knows goes into that prompt so she does not ask twice. **Qué sabe de mí…** in
+her menu shows the lot.
+
 ### Her voice
 
 She speaks through piper, pitched up: piper's Spanish voices are all adults, and no amount of

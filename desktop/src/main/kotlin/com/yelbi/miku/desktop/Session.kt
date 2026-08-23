@@ -11,7 +11,14 @@ import java.io.File
 import com.yelbi.miku.brain.MikuBrain
 import com.yelbi.miku.brain.NoteRequest
 import com.yelbi.miku.brain.Banter
+import com.yelbi.miku.brain.Diary
+import com.yelbi.miku.brain.Order
+import com.yelbi.miku.brain.Reminder
+import com.yelbi.miku.brain.Repeats
+import com.yelbi.miku.brain.Scheduling
+import com.yelbi.miku.brain.Wanted
 import com.yelbi.miku.brain.Intent
+import com.yelbi.miku.brain.JsonAnswer
 import com.yelbi.miku.brain.MIKU_GREETING
 import com.yelbi.miku.brain.Reply
 import com.yelbi.miku.brain.Song
@@ -39,6 +46,9 @@ import kotlinx.coroutines.withContext
 class Session(private val scope: CoroutineScope) {
 
     private val keepsake = Keepsake(Platform.memoryFile)
+
+    /** What she has promised to remind you about. */
+    private val diary = Diary(File(Platform.memoryFile.parentFile, "agenda.json"))
     private val memory = keepsake.load()
 
     /**
@@ -145,6 +155,8 @@ class Session(private val scope: CoroutineScope) {
         // "¿sí?" when you call her: said once each in the background at startup, and instant
         // for the rest of the session.
         voice.prewarm(Banter.everything + ANSWERING + HUSHED + CONCERT_CLOSERS + MIKU_GREETING)
+        watchTheDiary()
+        beCurious()
     }
 
     init {
@@ -175,7 +187,6 @@ class Session(private val scope: CoroutineScope) {
 
         // Whatever it was, what she knew about the window edges is now out of date
         environment.windows.invalidate()
-        note("escritorio: $event")
 
         when (event) {
             // A window landing on top of her is the one thing on a desktop that genuinely
@@ -456,6 +467,15 @@ class Session(private val scope: CoroutineScope) {
      */
     fun run(intent: Intent, heard: String? = null, announce: Boolean = true) {
         val reply = when (intent) {
+            is Intent.Keep -> {
+                // Something she noticed about you, not an order. Nothing to say about it:
+                // announcing every fact she files would be unbearable.
+                brain?.remember(intent.note)
+                saveMemory()
+                status = "Se queda con: ${intent.note}"
+                return
+            }
+
             is Intent.Sing -> return sing(intent.title ?: heard, heard)
             is Intent.StopSinging -> stopSinging(announce)
             is Intent.NextSong -> nextSong(announce)
@@ -554,10 +574,264 @@ class Session(private val scope: CoroutineScope) {
 
     // ---------------------------------------------------------------- talking
 
+    // ---------------------------------------------------------------- what she owes you
+
+    /** Where the calendar file lives, for pointing a real calendar at it. */
+    val calendarFile: File get() = diary.calendarFile
+
+    fun reminders(): List<Reminder> = diary.pending()
+
+    /**
+     * Reads a message that sounded like a reminder, and acts on it.
+     *
+     * Returns true when it was one, so the message does not also get answered as conversation:
+     * "recuérdame el médico el sábado" wants a reminder and an acknowledgement, not an opinion
+     * about doctors.
+     */
+    private suspend fun handleReminder(text: String): Boolean {
+        val thinking = brain ?: return false
+        if (!Scheduling.mightBeAsking(text)) return false
+
+        val answer = thinking.askJson(Scheduling.instructions(), text)
+        if (answer is JsonAnswer.Failed) {
+            // Said out loud rather than swallowed: a reminder that silently fails to be a
+            // reminder is the worst thing this feature can do
+            status = "No pude leer la fecha: ${answer.reason}"
+            return false
+        }
+
+        val order = runCatching {
+            kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+                .decodeFromString(Order.serializer(), (answer as JsonAnswer.Said).json)
+        }.getOrElse {
+            status = "La fecha vino en un formato que no entiendo"
+            return false
+        }
+
+        when (order.wanted) {
+            Wanted.NONE -> return false
+
+            Wanted.LIST -> {
+                val pending = diary.pending()
+                confirm(
+                    if (pending.isEmpty()) {
+                        "[Sistema] No tiene ningún recordatorio pendiente. Díselo tú."
+                    } else {
+                        "[Sistema] Sus recordatorios pendientes son: " +
+                            pending.joinToString("; ") { "\"${it.what}\" ${it.spoken()}" } +
+                            ". Léeselos con tus palabras, en una o dos frases."
+                    },
+                )
+                return true
+            }
+
+            Wanted.DELETE -> {
+                val gone = diary.forget(order.texto)
+                confirm(
+                    if (gone == null) {
+                        "[Sistema] Pidió borrar un recordatorio pero ninguno encaja. Pregúntale cuál."
+                    } else {
+                        "[Sistema] Borrado el recordatorio \"${gone.what}\". Confírmaselo."
+                    },
+                )
+                return true
+            }
+
+            Wanted.CREATE -> {
+                val moment = Scheduling.momentFor(order, text)
+                if (moment == null) {
+                    confirm(
+                        "[Sistema] Quiere que le recuerdes algo pero no quedó claro cuándo. " +
+                            "Pregúntale con simpatía la fecha y la hora.",
+                    )
+                    return true
+                }
+
+                val reminder = Reminder(
+                    id = System.currentTimeMillis().toString(36) + (0..9999).random(),
+                    what = order.texto.trim().ifBlank { "eso que me dijiste" },
+                    at = moment.withSecond(0).withNano(0).toString(),
+                    repeats = order.repeats,
+                    // Anything less than a day away has no day before left to warn about.
+                    // Without this, "avísame en 25 minutos" immediately produced "recuerda
+                    // que mañana a las 16:23...", which is both wrong and unsettling.
+                    warned = moment.isBefore(java.time.LocalDateTime.now().plusDays(1)),
+                )
+                if (!diary.add(reminder)) {
+                    confirm(
+                        "[Sistema] Ya tenías ese recordatorio apuntado para esa misma hora. " +
+                            "Díselo, sin repetirte.",
+                    )
+                    return true
+                }
+                status = "Apuntado: ${reminder.what}"
+
+                val repeat = when (reminder.repeats) {
+                    Repeats.DAILY -> " Se repite todos los días."
+                    Repeats.WEEKLY -> " Se repite cada semana."
+                    Repeats.NEVER -> ""
+                }
+                val assumed = if (!order.hora_dada && order.en_minutos <= 0) {
+                    " No dijo hora, así que quedó a las 09:00: díselo y ofrécele cambiarla."
+                } else {
+                    ""
+                }
+                confirm(
+                    "[Sistema] Apuntado \"${reminder.what}\" para ${reminder.spoken()}.$repeat" +
+                        " Confírmaselo con alegría, diciendo el día y la hora.$assumed",
+                )
+                return true
+            }
+        }
+    }
+
+    /** Hands her a note from the app and lets her put it in her own words. */
+    private suspend fun confirm(note: String) {
+        val thinking = brain ?: return
+        when (val reply = thinking.ask(note)) {
+            is Reply.Said -> {
+                val (words, _) = Intent.readTags(reply.text)
+                lastSaid = words
+                engine.say(words)
+            }
+
+            is Reply.Failed -> engine.say("Apuntado.")
+        }
+    }
+
+    /**
+     * Checks whether anything is due, and says so.
+     *
+     * Twice: the day before at the same hour, and at the hour itself. A single warning at the
+     * moment something is due is not a reminder, it is a notification of a thing you have
+     * already failed to prepare for.
+     */
+    private fun watchTheDiary() {
+        scope.launch {
+            while (true) {
+                delay(DIARY_CHECK_MS)
+                runCatching { checkDiary() }
+            }
+        }
+    }
+
+    private fun checkDiary() {
+        val now = java.time.LocalDateTime.now()
+        diary.tidy(now)
+
+        diary.pending().forEach { reminder ->
+            val moment = reminder.moment ?: return@forEach
+
+            if (!reminder.announced && !moment.isAfter(now)) {
+                announce("Es la hora: ${reminder.what}.", reminder)
+                if (reminder.repeats == Repeats.NEVER) {
+                    diary.replace(reminder.copy(announced = true))
+                } else {
+                    val next = when (reminder.repeats) {
+                        Repeats.DAILY -> moment.plusDays(1)
+                        else -> moment.plusWeeks(1)
+                    }
+                    diary.replace(reminder.copy(at = next.toString(), warned = false))
+                }
+                return@forEach
+            }
+
+            val warning = reminder.warningMoment ?: return@forEach
+            if (!reminder.warned && !warning.isAfter(now) && moment.isAfter(now)) {
+                announce("Recuerda que mañana ${reminder.spokenTime()} tienes ${reminder.what}.", reminder)
+                diary.replace(reminder.copy(warned = true))
+            }
+        }
+    }
+
+    /** Says a reminder out loud, and makes sure it is heard. */
+    private fun announce(line: String, reminder: Reminder) {
+        // A reminder outranks being told to keep quiet: she was asked to interrupt, once,
+        // about this exact thing
+        engine.unhush()
+        engine.say(line)
+        status = "Recordatorio: ${reminder.what}"
+    }
+
+    // ---------------------------------------------------------------- being curious
+
+    /**
+     * Every so often, she asks something about you.
+     *
+     * A companion who only ever answers is not company; she is a search box with a face. What
+     * she already knows goes into the prompt so she does not ask the same thing twice, and what
+     * you answer comes back through the ordinary conversation, where her own [Intent.Keep] tag
+     * files whatever was worth keeping.
+     *
+     * Every guard here is about not being the thing that interrupts you: not while you have
+     * asked for quiet, not while she is busy or singing, not while something else is playing,
+     * and not in the middle of the night.
+     */
+    private fun beCurious() {
+        scope.launch {
+            delay(FIRST_QUESTION_MS)
+            while (true) {
+                delay(BETWEEN_QUESTIONS_MS + (0..CURIOSITY_SPREAD_MS).random())
+
+                val thinking = brain ?: continue
+                if (engine.isQuiet || busy || onStage != null || engine.isSinging) continue
+                if (environment.otherAudioPlaying || environment.isLateNight) continue
+                if (engine.speech != null) continue
+
+                val known = thinking.notesKept
+                val question = thinking.ask(
+                    buildString {
+                        append("[Sistema] Momento tranquilo. Pregúntale algo a esta persona ")
+                        append("para conocerla mejor: una sola pregunta, corta, con curiosidad ")
+                        append("de verdad, nada de encuesta. ")
+                        if (known.isEmpty()) {
+                            append("Todavía no sabes nada de ella, así que empieza por algo fácil.")
+                        } else {
+                            append("Ya sabes esto, así que no lo vuelvas a preguntar: ")
+                            append(known.joinToString("; "))
+                        }
+                    },
+                )
+
+                if (question is Reply.Said) {
+                    val (words, asked) = Intent.readTags(question.text)
+                    if (words.isNotBlank() && !engine.isQuiet) {
+                        lastSaid = words
+                        engine.say(words)
+                        asked.forEach { run(it) }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Puts a line in her status area, for the menu to report with. */
+    fun report(line: String) {
+        status = line
+    }
+
+    /** What she has picked up about you, for showing back. */
+    fun whatSheKnows(): List<String> = brain?.notesKept.orEmpty()
+
     /** Sends a turn to her brain and lets her answer out loud. */
     fun talk(text: String, files: List<File> = emptyList()) = talk(text, files, spoken = false)
 
     private fun talk(text: String, files: List<File>, spoken: Boolean) {
+        // A reminder is a thing to do, not a thing to have an opinion about
+        if (files.isEmpty() && brain != null && Scheduling.mightBeAsking(text)) {
+            busy = true
+            status = "Mirando la agenda…"
+            scope.launch {
+                val handled = runCatching { handleReminder(text) }.getOrDefault(false)
+                busy = false
+                if (!handled) talkOn(text, files, spoken) else if (spoken) listenAgain()
+            }
+            return
+        }
+        talkOn(text, files, spoken)
+    }
+
+    private fun talkOn(text: String, files: List<File>, spoken: Boolean) {
         // The obvious orders are matched here so they land without a round trip. Everything
         // else goes to her brain, which can ask for the same actions itself — no list of
         // patterns was ever going to cover the way people actually ask for things.
@@ -678,6 +952,12 @@ class Session(private val scope: CoroutineScope) {
      *
      * Goes to stdout, which the launcher keeps in a file. A reaction nobody can observe is a
      * reaction nobody can debug — which is exactly how the microphone hid three bugs.
+     */
+    /**
+     * Anything worth reading in the log.
+     *
+     * Deliberately not every desktop event: focus changes alone filled the log with thousands
+     * of lines an hour, which is the same as having no log at all.
      */
     private fun note(message: String) = println("[miku] $message")
 
@@ -822,6 +1102,16 @@ class Session(private val scope: CoroutineScope) {
 
         /** Long enough for a wave to read as a wave. */
         const val WAVE_MS = 1600L
+
+        /** A while after she appears, so the first thing she does is not an interrogation. */
+        const val FIRST_QUESTION_MS = 12 * 60 * 1000L
+
+        /** The floor between questions, and how much random space to add on top. */
+        const val BETWEEN_QUESTIONS_MS = 25 * 60 * 1000L
+        const val CURIOSITY_SPREAD_MS = 20 * 60 * 1000
+
+        /** How often to look at the agenda. Often enough to be on time, rarely enough to be free. */
+        const val DIARY_CHECK_MS = 30_000L
 
         /** A beat before the face catches up with the words. */
         const val WORRY_DELAY_MS = 1100L
