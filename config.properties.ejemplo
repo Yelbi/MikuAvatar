@@ -1,0 +1,9 @@
+# Credenciales de Miku. Este archivo vive fuera del repositorio a propósito.
+ollama.apiKey=PON_AQUI_TU_CLAVE_DE_OLLAMA
+ollama.model=gemma4:31b
+
+# Voz: daniela (femenina, alta calidad) con el tono un poco subido.
+# Prueba otras con ./miku.sh --voice
+voice.model=~/.local/share/miku-voices/es_MX-claude-high.onnx
+voice.pitch=1.2
+voice.speed=1.03

@@ -25,7 +25,9 @@ from pathlib import Path
 
 from PIL import Image
 
-SHEETS = Path.home() / "Descargas" / "Hatsune Miku"
+# Las hojas viven dentro del proyecto: estaban en ~/Descargas, que no viaja con él, así que
+# un clon en otra máquina no podía recortar un solo sprite.
+SHEETS = Path(__file__).resolve().parent.parent / "sprites-src" / "hojas"
 OUT = Path(__file__).resolve().parent.parent / "sprites-src"
 SPRITE_KT = (Path(__file__).resolve().parent.parent
              / "shared/src/main/kotlin/com/yelbi/miku/core/Sprite.kt")
