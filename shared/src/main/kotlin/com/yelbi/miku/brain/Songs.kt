@@ -99,6 +99,26 @@ class Songbook(private val directory: File) {
             .firstOrNull { haystack.contains(fold(it.title)) }
     }
 
+    /**
+     * What she can sing, said out loud rather than listed.
+     *
+     * Here rather than in each app because it is her answer, not a platform's: only
+     * [whenEmpty] differs, since where to put the tracks is genuinely different on a laptop
+     * and on a phone.
+     */
+    fun spoken(whenEmpty: String): String {
+        val titles = songs().map { it.title }
+        return when {
+            titles.isEmpty() -> whenEmpty
+            titles.size == 1 -> "Solo me sé ${titles.first()}. Pero me la sé muy bien."
+            titles.size <= 4 -> "Tengo " + titles.dropLast(1).joinToString(", ") +
+                " y " + titles.last() + ". ¿Cuál?"
+
+            else -> "Tengo ${titles.size}: " + titles.take(3).joinToString(", ") +
+                "… y más. Dime una y la canto."
+        }
+    }
+
     private fun fold(text: String): String =
         java.text.Normalizer.normalize(text.lowercase(), java.text.Normalizer.Form.NFD)
             .replace(Regex("\\p{M}+"), "")

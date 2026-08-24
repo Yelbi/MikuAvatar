@@ -26,7 +26,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.yelbi.miku.brain.Document
-import com.yelbi.miku.brain.Keepsake
 import com.yelbi.miku.brain.MikuBrain
 import com.yelbi.miku.brain.NoteRequest
 import com.yelbi.miku.brain.Banter
@@ -67,9 +66,6 @@ class MainActivity : ComponentActivity() {
     }
 
     private var brain: MikuBrain? = null
-
-    /** Her long memory, in the app's own storage. */
-    private val keepsake by lazy { Keepsake(java.io.File(filesDir, "memory.json")) }
     private var recognizer: SpeechRecognizer? = null
     private var busy = false
 
@@ -77,11 +73,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         buildUi()
 
-        // Never let a brain that will not start take the whole app with it: without one she
-        // still shows up on screen and walks around, which is most of the point of her.
-        brain = runCatching { AndroidBrainConfig.load(this)?.let { MikuBrain(it, keepsake.load()) } }
-            .onFailure { status.text = "No pude preparar su cerebro: ${it.message}" }
-            .getOrNull()
+        // One brain per process, shared with the overlay: she is the same person whether you
+        // type to her or tap her on the screen
+        brain = Mind.of(this)
+        Mind.problem?.let { status.text = it }
         requestNotificationPermission()
         refresh()
 
@@ -303,10 +298,8 @@ class MainActivity : ComponentActivity() {
             // Something she noticed about you rather than an order. Filed without comment:
             // announcing every fact she keeps would be unbearable.
             is Order.Keep -> {
-                brain?.let {
-                    it.remember(order.note, order.lasting)
-                    keepsake.save(it.keepsake())
-                }
+                brain?.remember(order.note, order.lasting)
+                Mind.save()
                 null
             }
         }
@@ -323,24 +316,15 @@ class MainActivity : ComponentActivity() {
         if (thinking != null && !heard.isNullOrBlank() && said != null) {
             lifecycleScope.launch {
                 thinking.noteAside(heard, said)
-                keepsake.save(thinking.keepsake())
+                Mind.save()
             }
         }
     }
 
     /** What she can sing, said out loud rather than listed. */
-    private fun repertoire(): String {
-        val titles = Songbook(AndroidStage.songsFolder(this)).songs().map { it.title }
-        return when {
-            titles.isEmpty() -> "No tengo ninguna todavía. Pásalas desde la laptop."
-            titles.size == 1 -> "Solo me sé ${titles.first()}. Pero me la sé muy bien."
-            titles.size <= 4 -> "Tengo " + titles.dropLast(1).joinToString(", ") +
-                " y " + titles.last() + ". ¿Cuál?"
-
-            else -> "Tengo ${titles.size}: " + titles.take(3).joinToString(", ") +
-                "… y más. Dime una y la canto."
-        }
-    }
+    private fun repertoire(): String =
+        Songbook(AndroidStage.songsFolder(this))
+            .spoken("No tengo ninguna todavía. Pásalas desde la laptop.")
 
     private fun send(text: String) {
         val line = text.trim()
@@ -373,13 +357,13 @@ class MainActivity : ComponentActivity() {
         // A note she is asked to keep is stored here, not left to the model
         NoteRequest.extract(line)?.let {
             thinking.remember(it)
-            keepsake.save(thinking.keepsake())
+            Mind.save()
         }
 
         lifecycleScope.launch {
             when (val reply = thinking.ask(line, images, documents)) {
                 is Reply.Said -> {
-                    keepsake.save(thinking.keepsake())
+                    Mind.save()
                     val (words, asked) = Order.readTags(reply.text)
                     if (words.isNotEmpty()) {
                         lastLine.text = words

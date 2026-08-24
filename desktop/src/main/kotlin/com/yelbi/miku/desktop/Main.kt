@@ -249,6 +249,15 @@ private class Controls(private val session: Session) {
         addItemListener { session.listenForName(state) }
     }
 
+    /**
+     * Her repertoire, filled in when the menu is opened rather than when it is built.
+     *
+     * The menu is built once, at startup, and this used to be built with it: a song dropped
+     * into the folder afterwards did not appear until she was restarted, and someone whose
+     * folder was empty the first time never saw the list at all.
+     */
+    private val setlist = Menu("Cantar…")
+
     val popup: PopupMenu = PopupMenu().apply {
         add(MenuItem("Hablar con Miku").apply { addActionListener { session.chatOpen = true } })
         add(MenuItem("Escuchar por el micro").apply { addActionListener { session.listen() } })
@@ -260,7 +269,7 @@ private class Controls(private val session: Session) {
                 session.chatOpen = true
             }
         })
-                add(MenuItem("Qué sabe de mí…").apply {
+        add(MenuItem("Qué sabe de mí…").apply {
             addActionListener {
                 val known = session.whatSheKnows()
                 val pending = session.reminders()
@@ -291,19 +300,7 @@ private class Controls(private val session: Session) {
         addSeparator()
 
         add(MenuItem("Que cante").apply { addActionListener { session.perform() } })
-        session.songs().takeIf { it.isNotEmpty() }?.let { available ->
-            add(
-                Menu("Cantar…").apply {
-                    available.forEach { song ->
-                        add(
-                            MenuItem(song.title).apply {
-                                addActionListener { session.perform(song) }
-                            },
-                        )
-                    }
-                },
-            )
-        }
+        add(setlist)
         add(MenuItem("Parar la música").apply { addActionListener { session.endConcert() } })
         add(
             MenuItem("Que diga algo").apply {
@@ -319,12 +316,22 @@ private class Controls(private val session: Session) {
         add(MenuItem("Salir").apply { addActionListener { session.shutdown(); exitProcess(0) } })
     }
 
-    /** Shows the menu with its switches reflecting how she actually is right now. */
+    /** Shows the menu with its switches and its repertoire as they actually are right now. */
     fun showAt(window: java.awt.Component, x: Int, y: Int) {
         still.state = session.settled
         silent.state = session.quiet
         chatting.state = session.continuous
         attentive.state = session.wakeWord
+
+        setlist.removeAll()
+        val available = session.songs()
+        available.forEach { song ->
+            setlist.add(MenuItem(song.title).apply { addActionListener { session.perform(song) } })
+        }
+        if (available.isEmpty()) {
+            setlist.add(MenuItem("(todavía no tiene ninguna)").apply { isEnabled = false })
+        }
+
         popup.show(window, x, y)
     }
 }
@@ -340,13 +347,13 @@ private class Throw {
     var velocity: Point = Point(0f, 0f)
 }
 
-/** Long enough for her to fall in and land before she greets you. */
 /** Long enough for the goodbye wave to be seen before the window goes. */
 private const val GOODBYE_WAVE_MS = 1600L
 
 /** Prefix of the control-socket command that says something to her. */
 private const val TELL_PREFIX = "di "
 
+/** Long enough for her to fall in and land before she greets you. */
 private const val TICKS_BEFORE_GREETING = 75
 
 /** How often her memory is written out, in case she is closed abruptly. */

@@ -45,7 +45,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import com.yelbi.miku.brain.Diary
-import com.yelbi.miku.brain.Repeats
+import com.yelbi.miku.brain.Reminders
+import com.yelbi.miku.brain.Intent as Order
 import kotlinx.coroutines.launch
 import android.widget.Toast
 
@@ -73,6 +74,9 @@ class OverlayService : Service() {
     /** The rest of the setlist, and what is playing. */
     private val setlist = mutableListOf<Song>()
     private var onStage: Song? = null
+
+    /** The last line she said, so "repítelo" has something to repeat. */
+    private var lastSaid: String? = null
 
     private var bubble: SpeechBubbleView? = null
     private var bubbleLayout: WindowManager.LayoutParams? = null
@@ -185,7 +189,9 @@ class OverlayService : Service() {
 
         windowManager.addView(view, layout)
 
-        brain = runCatching { AndroidBrainConfig.load(this)?.let { MikuBrain(it) } }.getOrNull()
+        // The same brain the chat screen uses, memory and all: she is one person on this
+        // phone whether you type to her or tap her
+        brain = Mind.of(this)
         continuous = getSharedPreferences(SETTINGS, Context.MODE_PRIVATE)
             .getBoolean(CONTINUOUS, false)
 
@@ -286,31 +292,13 @@ class OverlayService : Service() {
                 val now = java.time.LocalDateTime.now()
                 diary.tidy(now)
 
-                diary.pending().forEach { reminder ->
-                    val moment = reminder.moment ?: return@forEach
-
-                    if (!reminder.announced && !moment.isAfter(now)) {
-                        engine.unhush()
-                        engine.say("Es la hora: ${reminder.what}.")
-                        if (reminder.repeats == Repeats.NEVER) {
-                            diary.replace(reminder.copy(announced = true))
-                        } else {
-                            val next = if (reminder.repeats == Repeats.DAILY) {
-                                moment.plusDays(1)
-                            } else {
-                                moment.plusWeeks(1)
-                            }
-                            diary.replace(reminder.copy(at = next.toString(), warned = false))
-                        }
-                        return@forEach
-                    }
-
-                    val warning = reminder.warningMoment ?: return@forEach
-                    if (!reminder.warned && !warning.isAfter(now) && moment.isAfter(now)) {
-                        engine.unhush()
-                        engine.say("Recuerda que mañana ${reminder.spokenTime()} tienes ${reminder.what}.")
-                        diary.replace(reminder.copy(warned = true))
-                    }
+                // The same rules as the laptop, from the same place: this used to be a
+                // second copy that had drifted, and it never followed anything up
+                Reminders.due(diary.all(), now).forEach { due ->
+                    engine.unhush()
+                    lastSaid = due.line
+                    engine.say(due.line)
+                    diary.replace(due.reminder)
                 }
             }
         }
@@ -398,8 +386,8 @@ class OverlayService : Service() {
      * the next turn by itself, so a conversation does not need a tap per sentence.
      */
     private fun listenAndReply() {
-        // Android only allows recording while the service says it is recording
-        microphoneInUse(true)
+        // Checked before the microphone is claimed, not after: raising the service's type and
+        // then bailing out left it declared as recording with nothing recording
         if (conversing) return
 
         val thinking = brain ?: run {
@@ -411,6 +399,8 @@ class OverlayService : Service() {
             return
         }
 
+        // Android only allows recording while the service says it is recording
+        microphoneInUse(true)
         conversing = true
         recognizer?.destroy()
         recognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
@@ -443,18 +433,30 @@ class OverlayService : Service() {
                     if (heard.isBlank()) {
                         conversing = false
                         microphoneInUse(false)
-                    microphoneInUse(false)
                         return
                     }
 
                     scope.launch {
                         when (val reply = thinking.ask(heard)) {
-                            is Reply.Said -> engine.say(reply.text)
+                            is Reply.Said -> {
+                                // Her replies carry tags the app reads and nobody is meant to
+                                // hear. Said raw, "[[cantar]]" went into the bubble and out of
+                                // the speaker, and the one thing it asked for never happened.
+                                val (words, asked) = Order.readTags(reply.text)
+                                if (words.isNotEmpty()) {
+                                    thinking.reword(reply.text, words)
+                                    lastSaid = words
+                                    engine.say(words)
+                                }
+                                // One action per turn, as on the desktop
+                                asked.firstOrNull()?.let { obey(it, saidHerPiece = words.isNotEmpty()) }
+                            }
+
                             is Reply.Failed -> toast(reply.reason)
                         }
+                        Mind.save()
                         conversing = false
                         microphoneInUse(false)
-                    microphoneInUse(false)
 
                         // Wait for her to finish before opening the microphone again, or she
                         // hears herself and answers her own sentence
@@ -475,6 +477,47 @@ class OverlayService : Service() {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale("es", "ES").toLanguageTag())
                 },
             )
+        }
+    }
+
+    /**
+     * Carries out an action her brain asked for by tagging its reply.
+     *
+     * Only what a phone can actually do. [saidHerPiece] is true when she has already said
+     * something about it herself, in which case the app keeps its own acknowledgement quiet
+     * rather than talking over her.
+     */
+    private fun obey(order: Order, saidHerPiece: Boolean) {
+        fun say(line: String) {
+            if (saidHerPiece) return
+            lastSaid = line
+            engine.say(line)
+        }
+
+        when (order) {
+            is Order.Sing -> startConcert(order.title)
+            is Order.StopSinging -> endConcert(null)
+            is Order.NextSong -> if (onStage != null) playNext() else say("No hay nada sonando.")
+            is Order.ListSongs ->
+                say(stage.songbook.spoken("No tengo ninguna todavía. Pásalas desde la laptop."))
+
+            is Order.Settle -> engine.settle(true)
+            is Order.Roam -> engine.settle(false)
+            is Order.Hush -> engine.hush(order.seconds)
+            is Order.Speak -> engine.unhush()
+
+            // There is no cursor on a phone, and pretending otherwise leaves her having
+            // agreed to something that never happened
+            is Order.ComeHere -> say("En el móvil no hay ratón al que ir. Arrástrame tú.")
+
+            is Order.Dance -> engine.cheer()
+            is Order.Repeat -> engine.say(lastSaid ?: "Creo que no había dicho nada todavía.")
+
+            // Something she noticed about you rather than an order, and filed without comment
+            is Order.Keep -> {
+                brain?.remember(order.note, order.lasting)
+                Mind.save()
+            }
         }
     }
 

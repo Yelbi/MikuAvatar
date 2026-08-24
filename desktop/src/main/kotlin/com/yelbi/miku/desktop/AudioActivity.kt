@@ -1,6 +1,5 @@
 package com.yelbi.miku.desktop
 
-import java.io.File
 import java.util.concurrent.TimeUnit
 
 /**
@@ -15,7 +14,7 @@ import java.util.concurrent.TimeUnit
  */
 class AudioActivity(interval: Long = 2_000) {
 
-    private val pactl: String? = which("pactl")
+    private val pactl: String? = Platform.which("pactl")
 
     private val answer = Refreshed(false, interval, "audio-activity") { check() }
 
@@ -43,11 +42,5 @@ class AudioActivity(interval: Long = 2_000) {
     private companion object {
         /** Her own voice goes out through these, and must not count as "something else". */
         const val OUR_OWN_PLAYER = "miku"
-
-        fun which(binary: String): String? =
-            System.getenv("PATH")?.split(':')
-                ?.map { File(it, binary) }
-                ?.firstOrNull { it.canExecute() }
-                ?.absolutePath
     }
 }

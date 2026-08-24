@@ -59,6 +59,14 @@ data class VoiceSettings(
      * Miku. Shifting the pitch up afterwards is what actually changes who it sounds like.
      */
     val pitch: Double = 1.0,
+    /**
+     * What piper was asked for and could not be found, when that is why she is not using it.
+     *
+     * Falling back to espeak is right; doing it in silence is not. A voice that is simply
+     * missing sounds exactly like a voice that was never configured, and the only difference
+     * that matters — one of them is a typo you could fix — is the one that was thrown away.
+     */
+    val missing: File? = null,
 ) {
     val usesPiper: Boolean get() = piper != null && model != null
 
@@ -72,17 +80,20 @@ data class VoiceSettings(
                 if (file.isFile) file.inputStream().use { load(it) }
             }
 
-            val piper = properties.getProperty("voice.piper")?.let(::File) ?: Platform.piper
-            val model = properties.getProperty("voice.model")?.let(::File)
+            // Written by a person in a text file, so `~` has to mean what they meant by it
+            val piper = properties.getProperty("voice.piper")?.let(Platform::path) ?: Platform.piper
+            val model = properties.getProperty("voice.model")?.let(Platform::path)
                 ?: File(Platform.voicesFolder, DEFAULT_MODEL)
             val speed = properties.getProperty("voice.speed")?.toDoubleOrNull() ?: 1.0
             val pitch = properties.getProperty("voice.pitch")?.toDoubleOrNull() ?: 1.0
 
+            val found = model.takeIf { it.isFile }
             return VoiceSettings(
-                piper = piper.takeIf { it.canExecute() },
-                model = model.takeIf { it.isFile },
+                piper = piper.takeIf { it.canExecute() && it.isFile },
+                model = found,
                 speed = speed,
                 pitch = pitch.coerceIn(0.5, 2.0),
+                missing = if (found == null) model else null,
             )
         }
     }
@@ -101,7 +112,6 @@ data class VoiceSettings(
 class Voice(private val settings: VoiceSettings = VoiceSettings.load()) {
 
     private val espeak: String? = Platform.which("espeak-ng", "espeak")
-    private val ffmpeg: String? = Platform.which("ffmpeg")
     private val audio = Audio()
 
     private var speaking: Process? = null
@@ -119,7 +129,13 @@ class Voice(private val settings: VoiceSettings = VoiceSettings.load()) {
             if (settings.pitch != 1.0) append(", tono ×%.2f".format(settings.pitch))
             append(")")
         }
+        // Say which file is missing rather than just "robótica": that is the difference
+        // between a voice nobody set up and a voice.model with a typo in it
+        settings.missing != null && espeak != null ->
+            "espeak-ng — no encuentro ${settings.missing.path}"
+
         espeak != null -> "espeak-ng (robótica)"
+        settings.missing != null -> "sin voz — no encuentro ${settings.missing.path}"
         else -> "sin voz"
     }
 
@@ -350,13 +366,6 @@ class Voice(private val settings: VoiceSettings = VoiceSettings.load()) {
             bytes[at + 2] = ((value shr 16) and 0xFF).toByte()
             bytes[at + 3] = ((value shr 24) and 0xFF).toByte()
         }
-
-        fun which(binary: String): String? =
-            System.getenv("PATH")
-                ?.split(':')
-                ?.map { File(it, binary) }
-                ?.firstOrNull { it.canExecute() }
-                ?.absolutePath
     }
 }
 

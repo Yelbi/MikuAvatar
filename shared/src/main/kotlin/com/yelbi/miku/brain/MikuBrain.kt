@@ -1,6 +1,7 @@
 package com.yelbi.miku.brain
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -100,6 +101,17 @@ class MikuBrain(
     private val turnLock = Mutex()
 
     /**
+     * Guards the three lists above, which is a different job from [turnLock].
+     *
+     * [turnLock] keeps one turn at a time, and has to be a coroutine lock because it is held
+     * across a network call. But [keepsake] is read from the periodic save and from the
+     * shutdown hook — neither of them a coroutine — while a turn may be appending to exactly
+     * those lists. A plain monitor is what those short reads and writes need, and being able
+     * to take it from anywhere is the whole point.
+     */
+    private val lists = Any()
+
+    /**
      * Sends [text] along with anything she is being shown, and returns what she says back.
      *
      * [images] are raw image bytes — PNG or JPEG — and [documents] are files already extracted
@@ -137,10 +149,12 @@ class MikuBrain(
 
         val body = WireRequest(
             model = config.model,
-            messages = buildList {
-                add(WireMessage("system", systemPrompt()))
-                addAll(history.takeLast(config.historyTurns * 2))
-                add(outgoing)
+            messages = synchronized(lists) {
+                buildList {
+                    add(WireMessage("system", systemPrompt()))
+                    addAll(history.takeLast(config.historyTurns * 2))
+                    add(outgoing)
+                }
             },
         )
 
@@ -174,14 +188,16 @@ class MikuBrain(
      * answered 502. A refused key or a bad request will be refused again, and asking twice for
      * the same "no" only doubles the wait before she can say so.
      */
-    private fun postWithRetry(payload: String): Response {
+    private suspend fun postWithRetry(payload: String): Response {
         val first = runCatching { post(payload) }
         val worthAnotherGo = first.exceptionOrNull() != null ||
             first.getOrNull()?.status in RETRY_ON
 
         if (!worthAnotherGo) return first.getOrThrow()
 
-        Thread.sleep(RETRY_PAUSE_MS)
+        // delay rather than Thread.sleep: the whole path here is a coroutine, and parking the
+        // IO thread for it holds a worker nobody else can use for the length of the pause
+        delay(RETRY_PAUSE_MS)
         return runCatching { post(payload) }.getOrElse { second ->
             // Both failed: the first reason is the one worth reporting, since the second is
             // usually the same thing said again
@@ -288,8 +304,15 @@ class MikuBrain(
             append(text.trim())
         }
 
+        synchronized(lists) {
+            fileTurn(note.ifBlank { "[una imagen]" }, said)
+        }
+    }
+
+    /** Files one exchange and keeps the history bounded. Call with [lists] held. */
+    private fun fileTurn(heard: String, said: String) {
         val now = System.currentTimeMillis()
-        history += WireMessage("user", note.ifBlank { "[una imagen]" })
+        history += WireMessage("user", heard)
         history += WireMessage("assistant", said)
         spokenAt += now
         spokenAt += now
@@ -308,7 +331,7 @@ class MikuBrain(
      * The notes go in the system prompt rather than the conversation so they survive the
      * history being trimmed: "me llamo Yelbi" should not fall off after a dozen exchanges.
      */
-    private fun systemPrompt(): String {
+    private fun systemPrompt(): String = synchronized(lists) {
         if (notes.isEmpty()) return config.personality
 
         val lasting = notes.filter { it.lasting }
@@ -340,17 +363,7 @@ class MikuBrain(
         if (heard.isEmpty() || answered.isEmpty()) return
 
         turnLock.withLock {
-            val now = System.currentTimeMillis()
-            history += WireMessage("user", heard)
-            history += WireMessage("assistant", answered)
-            spokenAt += now
-            spokenAt += now
-
-            val cap = config.historyTurns * 2
-            while (history.size > cap) {
-                history.removeAt(0)
-                spokenAt.removeAt(0)
-            }
+            synchronized(lists) { fileTurn(heard, answered) }
         }
     }
 
@@ -364,8 +377,10 @@ class MikuBrain(
     suspend fun reword(raw: String, spoken: String) {
         if (raw == spoken || spoken.isBlank()) return
         turnLock.withLock {
-            val last = history.indexOfLast { it.role == "assistant" && it.content == raw }
-            if (last >= 0) history[last] = history[last].copy(content = spoken)
+            synchronized(lists) {
+                val last = history.indexOfLast { it.role == "assistant" && it.content == raw }
+                if (last >= 0) history[last] = history[last].copy(content = spoken)
+            }
         }
     }
 
@@ -378,10 +393,12 @@ class MikuBrain(
     fun remember(note: String, lasting: Boolean = true) {
         val trimmed = note.trim()
         if (trimmed.isEmpty()) return
-        if (notes.any { it.text.equals(trimmed, ignoreCase = true) }) return
 
-        notes += Note(trimmed, lasting, System.currentTimeMillis())
-        prune()
+        synchronized(lists) {
+            if (notes.any { it.text.equals(trimmed, ignoreCase = true) }) return
+            notes += Note(trimmed, lasting, System.currentTimeMillis())
+            prune()
+        }
     }
 
     /**
@@ -413,35 +430,39 @@ class MikuBrain(
     }
 
     /** Everything worth writing to disk. */
-    fun keepsake(x: Float? = null, y: Float? = null): Remembered = Remembered(
-        conversation = history.mapIndexed { index, message ->
-            // Turns carry when they happened so two devices can be merged in order. Ones
-            // restored from disk keep the time they already had.
-            Turn(message.role, message.content, spokenAt.getOrElse(index) { 0L })
-        },
-        memories = notes.toList(),
-        x = x,
-        y = y,
-    )
+    fun keepsake(x: Float? = null, y: Float? = null): Remembered = synchronized(lists) {
+        Remembered(
+            conversation = history.mapIndexed { index, message ->
+                // Turns carry when they happened so two devices can be merged in order. Ones
+                // restored from disk keep the time they already had.
+                Turn(message.role, message.content, spokenAt.getOrElse(index) { 0L })
+            },
+            memories = notes.toList(),
+            x = x,
+            y = y,
+        )
+    }
 
     /** Forgets one thing, matched loosely so it can be asked for in the user's own words. */
     fun forgetNote(note: String): Boolean {
         val wanted = note.trim().lowercase()
-        val found = notes.firstOrNull {
-            it.text.lowercase() == wanted || it.text.lowercase().contains(wanted)
-        } ?: return false
-        notes.remove(found)
-        return true
+        return synchronized(lists) {
+            val found = notes.firstOrNull {
+                it.text.lowercase() == wanted || it.text.lowercase().contains(wanted)
+            } ?: return false
+            notes.remove(found)
+            true
+        }
     }
 
     /** What she has been told to remember, for showing back to the user. */
-    val notesKept: List<String> get() = notes.map { it.text }
+    val notesKept: List<String> get() = synchronized(lists) { notes.map { it.text } }
 
     /** What she knows, split the way she thinks about it. */
-    val whatSheKnows: List<Note> get() = notes.toList()
+    val whatSheKnows: List<Note> get() = synchronized(lists) { notes.toList() }
 
     /** Forgets the conversation so far. Her personality and her notes are unaffected. */
-    fun forget() = history.clear()
+    fun forget() = synchronized(lists) { history.clear() }
 
     /**
      * Turns a failed response into something worth reading.
@@ -458,7 +479,7 @@ class MikuBrain(
             status == 403 && blockedAtTheEdge -> "La petición fue bloqueada antes de llegar a Ollama"
             else -> when (status) {
                 401, 403 -> "Ollama rechazó la API key"
-            402 -> "Ese modelo necesita una suscripción de Ollama"
+                402 -> "Ese modelo necesita una suscripción de Ollama"
                 404 -> "Ese modelo no existe en Ollama"
                 429 -> "Demasiadas peticiones seguidas, espera un momento"
                 in 500..599 -> "Ollama está teniendo problemas"

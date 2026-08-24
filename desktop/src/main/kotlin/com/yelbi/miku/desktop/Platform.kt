@@ -77,6 +77,25 @@ object Platform {
     private fun dataDir(name: String): File =
         if (isWindows) File(data, name.removePrefix("miku-")) else File(data, name)
 
+    /**
+     * A path as someone would write it in a config file, as a real [File].
+     *
+     * `~` is the shell's, not the filesystem's: nothing below `java.io.File` has ever expanded
+     * it. A `voice.model=~/.local/share/…` therefore pointed at a directory literally called
+     * "~", failed the `isFile` check, and dropped her back to espeak without a word about it —
+     * which is exactly what the example config and the README told everyone to write.
+     */
+    fun path(written: String): File {
+        val trimmed = written.trim()
+        return when {
+            trimmed == "~" -> home
+            trimmed.startsWith("~/") || trimmed.startsWith("~\\") ->
+                File(home, trimmed.substring(2))
+
+            else -> File(trimmed)
+        }
+    }
+
     /** The first of [names] found on the PATH, or null. Windows executables get their suffix. */
     fun which(vararg names: String): String? {
         val suffixes = if (isWindows) listOf(".exe", ".bat", ".cmd", "") else listOf("")

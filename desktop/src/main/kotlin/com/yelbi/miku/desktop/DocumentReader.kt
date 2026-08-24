@@ -26,7 +26,7 @@ object DocumentReader {
     }
 
     private fun readPdf(file: File): String {
-        val binary = which("pdftotext") ?: return "[Hace falta pdftotext para leer ${file.name}]"
+        val binary = Platform.which("pdftotext") ?: return "[Hace falta pdftotext para leer ${file.name}]"
         return try {
             val process = ProcessBuilder(binary, "-layout", file.absolutePath, "-")
                 .redirectError(ProcessBuilder.Redirect.DISCARD)
@@ -48,12 +48,6 @@ object DocumentReader {
                 (0 until maxOf(read, 0)).none { head[it] == 0.toByte() }
             }
         }.getOrDefault(false)
-
-    private fun which(binary: String): String? =
-        System.getenv("PATH")?.split(':')
-            ?.map { File(it, binary) }
-            ?.firstOrNull { it.canExecute() }
-            ?.absolutePath
 
     private val TEXT_EXTENSIONS = setOf(
         "txt", "md", "markdown", "csv", "json", "xml", "yaml", "yml",

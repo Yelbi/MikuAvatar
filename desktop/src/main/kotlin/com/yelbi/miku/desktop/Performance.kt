@@ -54,8 +54,12 @@ class Stage(
     }
 
     fun stop() {
-        audio.stop()
+        // Before audio.stop(), not after. Stopping a running Clip raises its own STOP event,
+        // and the listener behind it is the one that says "the song ended, start the next".
+        // With the flag still set it believed that, and a skip put on the track after the one
+        // you asked for, two and a half seconds in.
         playing = false
+        audio.stop()
     }
 
     val isPlaying: Boolean get() = playing && audio.isPlaying
@@ -69,8 +73,9 @@ class Stage(
     fun analyse(track: File): Track {
         analysed[track.absolutePath]?.let { return it }
 
+        val script = resourceScript ?: return Track()
+
         val result = runCatching {
-            val script = resourceScript()
             val process = ProcessBuilder(python.absolutePath, script.absolutePath, track.absolutePath)
                 .redirectError(ProcessBuilder.Redirect.DISCARD)
                 .start()
@@ -84,22 +89,22 @@ class Stage(
         return result
     }
 
-    /** Carried as a resource so a packaged build works without the repository present. */
-    private fun resourceScript(): File {
-        val target = File(System.getProperty("java.io.tmpdir"), "miku-tempo.py")
-        if (!target.isFile) {
-            Stage::class.java.getResourceAsStream("/tempo.py")?.use { input ->
-                target.outputStream().use { input.copyTo(it) }
-            }
-        }
-        return target
-    }
-
-    private companion object {
-        fun which(binary: String): String? =
-            System.getenv("PATH")?.split(':')
-                ?.map { File(it, binary) }
-                ?.firstOrNull { it.canExecute() }
-                ?.absolutePath
+    /**
+     * Carried as a resource so a packaged build works without the repository present.
+     *
+     * Written under her own data directory and rewritten on every launch, the way [Ears] does
+     * it. It used to go to the shared system temp directory and be left alone if something was
+     * already there — which on a machine with more than one account means running whatever
+     * that turned out to be, through Python, as her.
+     */
+    private val resourceScript: File? by lazy {
+        val target = File(Platform.data, "miku-avatar/tempo.py")
+        val source = Stage::class.java.getResourceAsStream("/tempo.py")
+            ?: return@lazy null
+        runCatching {
+            target.parentFile?.mkdirs()
+            source.use { input -> target.outputStream().use { input.copyTo(it) } }
+            target
+        }.getOrNull()
     }
 }

@@ -59,6 +59,63 @@ data class Reminder(
 @Serializable
 data class Agenda(val reminders: List<Reminder> = emptyList())
 
+/** Something that has come due: what to say about it, and how it is filed afterwards. */
+data class Due(val line: String, val reminder: Reminder)
+
+/**
+ * Which reminders have come due, and what she should say about each.
+ *
+ * A pure function over the whole list on purpose. This used to live in the desktop session,
+ * written against `Diary.pending()` — which drops exactly the reminders the follow-up asks
+ * about, so that branch could never run. Working from every reminder there is removes the
+ * trap, and having it in one place means the phone gets the same behaviour instead of its own
+ * slightly different copy.
+ */
+object Reminders {
+
+    /** How long after the moment to ask whether it actually happened. */
+    const val NAG_AFTER_MINUTES = 20L
+
+    fun due(reminders: List<Reminder>, now: LocalDateTime = LocalDateTime.now()): List<Due> =
+        reminders.mapNotNull { reminder ->
+            val moment = reminder.moment ?: return@mapNotNull null
+
+            // Said a while back and still sitting there: she asks once more rather than
+            // assuming that saying it into an empty room counted.
+            if (reminder.announced && reminder.repeats == Repeats.NEVER && !reminder.nagged &&
+                Duration.between(moment, now).toMinutes() >= NAG_AFTER_MINUTES
+            ) {
+                return@mapNotNull Due(
+                    "¿Llegaste a ${reminder.what}? Te lo dije hace un rato.",
+                    reminder.copy(nagged = true),
+                )
+            }
+
+            if (!reminder.announced && !moment.isAfter(now)) {
+                val after = if (reminder.repeats == Repeats.NEVER) {
+                    reminder.copy(announced = true)
+                } else {
+                    val next = when (reminder.repeats) {
+                        Repeats.DAILY -> moment.plusDays(1)
+                        else -> moment.plusWeeks(1)
+                    }
+                    reminder.copy(at = next.toString(), warned = false)
+                }
+                return@mapNotNull Due("Es la hora: ${reminder.what}.", after)
+            }
+
+            val warning = reminder.warningMoment ?: return@mapNotNull null
+            if (!reminder.warned && !warning.isAfter(now) && moment.isAfter(now)) {
+                return@mapNotNull Due(
+                    "Recuerda que mañana ${reminder.spokenTime()} tienes ${reminder.what}.",
+                    reminder.copy(warned = true),
+                )
+            }
+
+            null
+        }
+}
+
 /**
  * What she owes you, on disk.
  *

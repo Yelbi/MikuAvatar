@@ -22,6 +22,25 @@ tasks.test {
     useJUnitPlatform()
 }
 
+/**
+ * Her ears and her sense of tempo, packaged from the one copy in `scripts/`.
+ *
+ * There used to be a second copy checked in under `src/main/resources`, and the two drifted:
+ * the fix that stopped the microphone helper waking twenty times a second went into the copy
+ * `./miku.sh --mic` runs, and never reached the one the app actually unpacks and executes.
+ * One file, copied at build time, cannot drift.
+ */
+val herScripts = tasks.register<Copy>("herScripts") {
+    from(rootProject.file("scripts")) {
+        include("listen.py", "tempo.py")
+    }
+    into(layout.buildDirectory.dir("generated/her-scripts"))
+}
+
+sourceSets.named("main") {
+    resources.srcDir(herScripts)
+}
+
 /** A quick end-to-end check of her brain, without launching the avatar. */
 tasks.register<JavaExec>("brainCheck") {
     group = "verification"

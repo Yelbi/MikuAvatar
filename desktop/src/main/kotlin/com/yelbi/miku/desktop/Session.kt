@@ -14,6 +14,7 @@ import com.yelbi.miku.brain.Banter
 import com.yelbi.miku.brain.Diary
 import com.yelbi.miku.brain.Order
 import com.yelbi.miku.brain.Reminder
+import com.yelbi.miku.brain.Reminders
 import com.yelbi.miku.brain.Repeats
 import com.yelbi.miku.brain.Scheduling
 import com.yelbi.miku.brain.Wanted
@@ -614,18 +615,8 @@ class Session(private val scope: CoroutineScope) {
     }
 
     /** What she can sing, said out loud rather than listed. */
-    private fun repertoire(): String {
-        val titles = songbook.songs().map { it.title }
-        return when {
-            titles.isEmpty() -> "No tengo ninguna todavía. Déjame algo en ${stage.songs.name}."
-            titles.size == 1 -> "Solo me sé ${titles.first()}. Pero me la sé muy bien."
-            titles.size <= 4 -> "Tengo " + titles.dropLast(1).joinToString(", ") +
-                " y " + titles.last() + ". ¿Cuál?"
-
-            else -> "Tengo ${titles.size}: " + titles.take(3).joinToString(", ") +
-                "… y más. Dime una y la canto."
-        }
-    }
+    private fun repertoire(): String =
+        songbook.spoken("No tengo ninguna todavía. Déjame algo en ${stage.songs.name}.")
 
     private fun comeHere(announce: Boolean): String? {
         engine.followPointer()
@@ -792,38 +783,12 @@ class Session(private val scope: CoroutineScope) {
         val now = java.time.LocalDateTime.now()
         diary.tidy(now)
 
-        diary.pending().forEach { reminder ->
-            val moment = reminder.moment ?: return@forEach
-
-            // Announced a while back and still sitting there: she says it once more rather
-            // than assuming that saying it into an empty room counted
-            if (reminder.announced && reminder.repeats == Repeats.NEVER &&
-                !reminder.nagged && java.time.Duration.between(moment, now).toMinutes() >= NAG_AFTER_MINUTES
-            ) {
-                announce("¿Llegaste a ${reminder.what}? Te lo dije hace un rato.", reminder)
-                diary.replace(reminder.copy(nagged = true))
-                return@forEach
-            }
-
-            if (!reminder.announced && !moment.isAfter(now)) {
-                announce("Es la hora: ${reminder.what}.", reminder)
-                if (reminder.repeats == Repeats.NEVER) {
-                    diary.replace(reminder.copy(announced = true))
-                } else {
-                    val next = when (reminder.repeats) {
-                        Repeats.DAILY -> moment.plusDays(1)
-                        else -> moment.plusWeeks(1)
-                    }
-                    diary.replace(reminder.copy(at = next.toString(), warned = false))
-                }
-                return@forEach
-            }
-
-            val warning = reminder.warningMoment ?: return@forEach
-            if (!reminder.warned && !warning.isAfter(now) && moment.isAfter(now)) {
-                announce("Recuerda que mañana ${reminder.spokenTime()} tienes ${reminder.what}.", reminder)
-                diary.replace(reminder.copy(warned = true))
-            }
+        // Every reminder there is, not diary.pending(): pending drops the ones that have
+        // already been announced, which are exactly the ones the follow-up is about. Working
+        // from that list is why the follow-up never once fired.
+        Reminders.due(diary.all(), now).forEach { due ->
+            announce(due.line, due.reminder)
+            diary.replace(due.reminder)
         }
     }
 
@@ -1277,9 +1242,6 @@ class Session(private val scope: CoroutineScope) {
         /** The floor between questions, and how much random space to add on top. */
         const val BETWEEN_QUESTIONS_MS = 25 * 60 * 1000L
         const val CURIOSITY_SPREAD_MS = 20 * 60 * 1000
-
-        /** How long after a reminder to ask whether it actually happened. */
-        const val NAG_AFTER_MINUTES = 20L
 
         /** A beat before reacting to a focus change, so a burst counts as one. */
         const val SETTLE_BEFORE_MOVING_MS = 450L

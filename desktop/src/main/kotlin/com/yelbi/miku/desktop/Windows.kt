@@ -3,7 +3,6 @@ package com.yelbi.miku.desktop
 import com.yelbi.miku.core.Ledge
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import java.io.File
 import java.util.concurrent.TimeUnit
 
 /** A rectangle on screen. */
@@ -90,7 +89,7 @@ class WindowLedges(cacheMillis: Long = 700) {
         }.getOrNull()
     }
 
-    private val hyprctl: String? = which("hyprctl")
+    private val hyprctl: String? = Platform.which("hyprctl")
     private val json = Json { ignoreUnknownKeys = true }
 
     val ledges: List<Ledge> get() = looked.current
@@ -153,11 +152,5 @@ class WindowLedges(cacheMillis: Long = 700) {
     private companion object {
         /** A sliver of a window is not a ledge worth aiming at. */
         const val MIN_WIDTH = 120
-
-        fun which(binary: String): String? =
-            System.getenv("PATH")?.split(':')
-                ?.map { File(it, binary) }
-                ?.firstOrNull { it.canExecute() }
-                ?.absolutePath
     }
 }

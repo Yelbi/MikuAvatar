@@ -39,8 +39,23 @@ export TMPDIR="$HERE/.tmp"
 export PATH="$JAVA_HOME/bin:$PATH"
 mkdir -p "$TMPDIR"
 
+# El demonio de Gradle saca java.io.tmpdir de aquí y no de gradle.properties, que va en el
+# repositorio y llevaría las rutas de esta máquina a todas las demás. Con TMPDIR no basta: la
+# JVM lo ignora y pone /tmp de todos modos.
+export GRADLE_OPTS="${GRADLE_OPTS:--Dorg.gradle.jvmargs='-Xmx3g -Dfile.encoding=UTF-8 -Djava.io.tmpdir=$TMPDIR'}"
+
 APP_DIR="$HERE/desktop/build/compose/binaries/main/app"
 CONFIG="$HOME/.config/miku-avatar/config.properties"
+
+# Una ruta tal y como la escribe una persona en el config. El ~ es del shell, no del sistema
+# de archivos: nadie lo expande dentro de comillas, ni aquí ni en Java.
+expand_home() {
+    case "$1" in
+        "~") printf '%s\n' "$HOME" ;;
+        "~/"*) printf '%s\n' "$HOME/${1#\~/}" ;;
+        *) printf '%s\n' "$1" ;;
+    esac
+}
 
 launcher() {
     # El nombre del binario depende del packageName, así que se busca en vez de fijarlo
@@ -87,18 +102,27 @@ stop() {
     echo "Miku cerrada."
 }
 
-socket_quit() {
-    python3 - <<'PY' 2>/dev/null || true
-import os, socket
+# Le manda una orden por su socket de control. Sale 1 si no hay nadie escuchando.
+#
+# La ruta tiene que ser la misma que calcula Remote.socketPath(): sin XDG_RUNTIME_DIR ella
+# escucha en ~/.local/share/miku-avatar/, y esto miraba en ~/.cache/, así que --menu, --tell
+# y --stop simplemente no le llegaban.
+tell_her() {
+    python3 - "$1" <<'PY'
+import os, socket, sys
 runtime = os.environ.get("XDG_RUNTIME_DIR")
 path = (os.path.join(runtime, "miku-avatar.sock") if runtime and os.path.isdir(runtime)
-        else os.path.expanduser("~/.cache/miku-avatar/control.sock"))
+        else os.path.expanduser("~/.local/share/miku-avatar/control.sock"))
 try:
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    s.settimeout(2); s.connect(path); s.sendall(b"quit"); s.close()
+    s.settimeout(2); s.connect(path); s.sendall(sys.argv[1].encode()); s.close()
 except Exception:
-    pass
+    sys.exit("Miku no está corriendo (o no acepta órdenes todavía).")
 PY
+}
+
+socket_quit() {
+    tell_her quit >/dev/null 2>&1 || true
 }
 
 case "${1:-}" in
@@ -151,6 +175,8 @@ case "${1:-}" in
         VOICES="$HOME/.local/share/miku-voices"
         PIPER="$HOME/.local/opt/piper/piper"
         MODEL="$(grep '^voice.model' "$CONFIG" 2>/dev/null | cut -d= -f2-)"
+        # El config lo escribe una persona, así que puede traer ~ y aquí no lo expande nadie
+        MODEL="$(expand_home "$MODEL")"
         [ -n "$2" ] && MODEL="$VOICES/$2.onnx"
         [ -f "$MODEL" ] || { echo "No encuentro la voz: $MODEL" >&2; exit 1; }
         echo "Voz: $(basename "$MODEL" .onnx)"
@@ -185,18 +211,7 @@ PY
         # Hablarle sin abrir la ventana: útil desde un script o atado a una tecla.
         shift
         [ -n "$1" ] || { echo "Uso: ./miku.sh --tell \"lo que le quieras decir\"" >&2; exit 1; }
-        CMD="di $*"
-        python3 - "$CMD" <<'PY'
-import os, socket, sys
-runtime = os.environ.get("XDG_RUNTIME_DIR")
-path = (os.path.join(runtime, "miku-avatar.sock") if runtime and os.path.isdir(runtime)
-        else os.path.expanduser("~/.cache/miku-avatar/control.sock"))
-try:
-    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    s.settimeout(2); s.connect(path); s.sendall(sys.argv[1].encode()); s.close()
-except Exception:
-    sys.exit("Miku no está corriendo (o no acepta órdenes todavía).")
-PY
+        tell_her "di $*"
         exit $?
         ;;
 
@@ -214,17 +229,7 @@ PY
             --hush)       CMD=hush ;;
             --speak)      CMD=speak ;;
         esac
-        python3 - "$CMD" <<'PY'
-import os, socket, sys
-runtime = os.environ.get("XDG_RUNTIME_DIR")
-path = (os.path.join(runtime, "miku-avatar.sock") if runtime and os.path.isdir(runtime)
-        else os.path.expanduser("~/.cache/miku-avatar/control.sock"))
-try:
-    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    s.settimeout(2); s.connect(path); s.sendall(sys.argv[1].encode()); s.close()
-except Exception:
-    sys.exit("Miku no está corriendo (o no acepta órdenes todavía).")
-PY
+        tell_her "$CMD"
         exit $?
         ;;
 
@@ -363,7 +368,15 @@ PY
             echo "Miku no está corriendo."
         fi
         [ -f "$CONFIG" ] && echo "Configuración: $CONFIG" || echo "Sin configuración: no podrá conversar."
-        [ -x "$HOME/.local/opt/piper/piper" ] && echo "Voz: piper" || echo "Voz: espeak-ng (robótica)"
+        # El binario no basta: sin el .onnx que dice voice.model se cae a espeak sin avisar
+        VOICE_MODEL="$(expand_home "$(grep '^voice.model' "$CONFIG" 2>/dev/null | cut -d= -f2-)")"
+        if [ ! -x "$HOME/.local/opt/piper/piper" ]; then
+            echo "Voz: espeak-ng (robótica), falta piper"
+        elif [ -n "$VOICE_MODEL" ] && [ ! -f "$VOICE_MODEL" ]; then
+            echo "Voz: espeak-ng (robótica), no encuentro $VOICE_MODEL"
+        else
+            echo "Voz: piper"
+        fi
         [ -x "$HOME/.local/opt/miku-stt/bin/python" ] && echo "Micrófono: listo" || echo "Micrófono: falta ~/.local/opt/miku-stt"
         exit 0
         ;;
@@ -374,8 +387,10 @@ PY
         build
         ;;
 
-    --help|-h)
-        sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+    --help|-h|--ayuda)
+        # Toda la cabecera, no las diez primeras líneas: la lista de órdenes llega hasta la 30
+        # y se cortaba justo antes de la mitad. Y --ayuda es el nombre que da INSTALAR.md.
+        awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"
         exit 0
         ;;
 esac

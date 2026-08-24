@@ -584,6 +584,22 @@ class Singing(private val duration: Int, hold: Int = DEFAULT_HOLD) : Behavior() 
 /** How long she has to go unspoken-to before it starts to show. Forty minutes. */
 private const val IGNORED_LONG_ENOUGH = 40L * 60
 
+/**
+ * One thing she might do next: how likely it is, how to start it, and what it *is*.
+ *
+ * The kind is carried rather than worked out, because the only reason anything needs to know
+ * it is to notice that she just did the same thing. Building a whole behaviour and throwing it
+ * away to read its class was seven wasted objects per decision.
+ */
+private class Option(
+    val weight: Int,
+    val kind: kotlin.reflect.KClass<out Behavior>,
+    val make: (Random) -> Behavior,
+)
+
+private fun option(weight: Int, kind: kotlin.reflect.KClass<out Behavior>, make: (Random) -> Behavior) =
+    Option(weight, kind, make)
+
 internal fun pickIdle(random: Random, environment: Environment, avatar: Avatar): Behavior {
     // Told to stay put, she does exactly that: sitting wherever she was left, which is the
     // whole point of asking her not to walk across what you are reading
@@ -595,57 +611,66 @@ internal fun pickIdle(random: Random, environment: Environment, avatar: Avatar):
         // Quieter, not switched off. Dozing most of the time and still up for a wander now
         // and then: an avatar that stops entirely is indistinguishable from a frozen one, and
         // that distinction has cost enough already.
-        val sleepy = mutableListOf<Pair<Int, (Random) -> Behavior>>(
-            38 to { r -> Dozing.random(r) },
-            20 to { r -> Sitting.random(r) },
-            16 to { r -> Standing.random(r) },
-            18 to { r -> Walking.randomWalk(r) },
-            8 to { r -> Carrying.random(r) },
+        // No discount for repeating herself here, unlike below: dozing again after dozing is
+        // exactly what is wanted at three in the morning.
+        return weighted(
+            listOf(
+                option(38, Dozing::class) { Dozing.random(it) },
+                option(20, Sitting::class) { Sitting.random(it) },
+                option(16, Standing::class) { Standing.random(it) },
+                option(18, Walking::class) { Walking.randomWalk(it) },
+                option(8, Carrying::class) { Carrying.random(it) },
+            ),
+            random,
+            justDid = null,
         )
-        return weighted(sleepy, random)
     }
 
-    val choices = mutableListOf<Pair<Int, (Random) -> Behavior>>(
-        30 to { r -> Walking.randomWalk(r) },
-        13 to { r -> Walking.randomRun(r) },
-        17 to { r -> Standing.random(r) },
-        22 to { r -> Sitting.random(r) },
-        9 to { r -> Cheering.random(r) },
-        10 to { r -> Eating.random(r) },
-        8 to { r -> Carrying.random(r) },
+    val choices = mutableListOf(
+        option(30, Walking::class) { Walking.randomWalk(it) },
+        option(13, Walking::class) { Walking.randomRun(it) },
+        option(17, Standing::class) { Standing.random(it) },
+        option(22, Sitting::class) { Sitting.random(it) },
+        option(9, Cheering::class) { Cheering.random(it) },
+        option(10, Eating::class) { Eating.random(it) },
+        option(8, Carrying::class) { Carrying.random(it) },
     )
 
     // Turned away and looking at the floor, but only after a long stretch of being ignored.
     // As a plain one-in-twenty it read as moodiness; the point of it is that it is about you.
     if (environment.ignoredFor > IGNORED_LONG_ENOUGH) {
-        choices += 14 to { r: Random -> Sulking.random(r) }
+        choices += option(14, Sulking::class) { Sulking.random(it) }
     }
 
     // Only offer small talk when there is something to say, nothing else is playing, and she
     // has not been asked to keep quiet
     val lines = environment.smallTalk
     if (lines.isNotEmpty() && !environment.otherAudioPlaying && !avatar.isQuiet) {
-        choices += 8 to { r: Random -> Speaking(lines[r.nextInt(lines.size)]) }
+        choices += option(8, Speaking::class) { Speaking(lines[it.nextInt(lines.size)]) }
     }
 
-    // Whatever she just did is half as likely again. Without this she sat down three times
-    // running often enough to look broken rather than idle.
-    val justDid = avatar.behavior::class
-    val varied = choices.map { (weight, make) ->
-        val sample = make(random)
-        if (sample::class == justDid) (weight / 3).coerceAtLeast(1) to make else weight to make
-    }
-
-    return weighted(varied, random)
+    return weighted(choices, random, avatar.behavior::class)
 }
 
-/** Picks one of [choices] by weight. */
-private fun weighted(choices: List<Pair<Int, (Random) -> Behavior>>, random: Random): Behavior {
-    val total = choices.sumOf { it.first }
+/**
+ * Picks one of [choices] by weight, with [justDid] made a third as likely.
+ *
+ * Without that discount she sat down three times running often enough to look broken rather
+ * than idle.
+ */
+private fun weighted(
+    choices: List<Option>,
+    random: Random,
+    justDid: kotlin.reflect.KClass<out Behavior>?,
+): Behavior {
+    fun weightOf(option: Option) =
+        if (option.kind == justDid) (option.weight / 3).coerceAtLeast(1) else option.weight
+
+    val total = choices.sumOf { weightOf(it) }
     var roll = random.nextInt(total)
-    for ((weight, make) in choices) {
-        roll -= weight
-        if (roll < 0) return make(random)
+    for (option in choices) {
+        roll -= weightOf(option)
+        if (roll < 0) return option.make(random)
     }
     return Standing.random(random)
 }

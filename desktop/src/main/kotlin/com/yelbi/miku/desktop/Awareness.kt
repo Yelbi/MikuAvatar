@@ -2,7 +2,6 @@ package com.yelbi.miku.desktop
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import java.io.File
 import java.time.LocalTime
 import java.util.concurrent.TimeUnit
 
@@ -31,7 +30,7 @@ class Awareness(
     private val now: () -> Long = { System.currentTimeMillis() },
 ) {
 
-    private val hyprctl: String? = which("hyprctl")
+    private val hyprctl: String? = Platform.which("hyprctl")
     private val json = Json { ignoreUnknownKeys = true }
 
     /** The focused window's class, looked up on a thread of its own. */
@@ -125,11 +124,5 @@ class Awareness(
     private companion object {
         /** She only consults this between idle moments, so it can be a slow cache. */
         const val CACHE_MILLIS = 10_000L
-
-        fun which(binary: String): String? =
-            System.getenv("PATH")?.split(':')
-                ?.map { File(it, binary) }
-                ?.firstOrNull { it.canExecute() }
-                ?.absolutePath
     }
 }
