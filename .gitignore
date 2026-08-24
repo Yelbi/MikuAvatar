@@ -21,3 +21,7 @@ config.properties
 
 # Su memoria: es de esta máquina y de esta persona
 datos-de-miku/
+
+# Compilados de Python
+__pycache__/
+*.pyc
